@@ -21,15 +21,31 @@ export function AuthModal() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  // Runtime security capabilities (demo accounts & OTP previews strictly hidden in production)
+  const [demoAccountsEnabled, setDemoAccountsEnabled] = useState(false);
+  const [otpPreviewAllowed, setOtpPreviewAllowed] = useState(false);
+
   // Login form
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
 
   // OTP form
-  const [otpContact, setOtpContact] = useState("+919848000002");
+  const [otpContact, setOtpContact] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [otpPreview, setOtpPreview] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState("");
+
+  useEffect(() => {
+    fetch("/api/health", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.runtime) {
+          setDemoAccountsEnabled(Boolean(d.runtime.demoAccountsEnabled));
+          setOtpPreviewAllowed(Boolean(d.runtime.otpPreviewAllowed));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Register form
   const [regRole, setRegRole] = useState<"customer" | "chef" | "delivery_partner">("customer");
@@ -98,8 +114,8 @@ export function AuthModal() {
         return;
       }
       setOtpSent(true);
-      setOtpPreview(data.testOtpPreview || null);
-      if (data.testOtpPreview) setOtpCode(data.testOtpPreview);
+      setOtpPreview(data.devOtpPreview || null);
+      if (data.devOtpPreview) setOtpCode(data.devOtpPreview);
       showToast(data.message, "info");
     } finally {
       setBusy(false);
@@ -286,37 +302,45 @@ export function AuthModal() {
               {busy ? "Signing in..." : "Sign In"}
             </button>
 
-            {/* Quick Seeded Test Role Switcher */}
-            <div className="pt-4 border-t border-[var(--border-subtle)]">
-              <p className="text-[11px] font-bold uppercase tracking-wider fnm-text-muted mb-2 flex items-center gap-1">
-                <ShieldCheck className="h-3.5 w-3.5 text-green-600" />
-                Quick-Fill Verified Demo Accounts (Real DB Auth)
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {DEMO_ACCOUNTS.map((acc) => (
-                  <button
-                    key={acc.email}
-                    type="button"
-                    onClick={() => {
-                      setIdentifier(acc.email);
-                      setPassword(acc.pass);
-                    }}
-                    className="text-left px-3 py-2 rounded-xl border border-[var(--border-subtle)] hover:border-orange-500 bg-[var(--bg-surface-soft)] transition-colors cursor-pointer"
-                  >
-                    <div className="text-xs font-bold">{acc.label}</div>
-                    <div className="text-[11px] fnm-text-muted truncate">{acc.email}</div>
-                  </button>
-                ))}
+            {/* Development-Only Demo Account Switcher (Strictly Hidden in Production) */}
+            {demoAccountsEnabled && (
+              <div className="pt-4 border-t border-[var(--border-subtle)]">
+                <p className="text-[11px] font-bold uppercase tracking-wider fnm-text-muted mb-2 flex items-center gap-1">
+                  <ShieldCheck className="h-3.5 w-3.5 text-green-600" />
+                  Development Demo Accounts (Disabled in Production)
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {DEMO_ACCOUNTS.map((acc) => (
+                    <button
+                      key={acc.email}
+                      type="button"
+                      onClick={() => {
+                        setIdentifier(acc.email);
+                        setPassword(acc.pass);
+                      }}
+                      className="text-left px-3 py-2 rounded-xl border border-[var(--border-subtle)] hover:border-orange-500 bg-[var(--bg-surface-soft)] transition-colors cursor-pointer"
+                    >
+                      <div className="text-xs font-bold">{acc.label}</div>
+                      <div className="text-[11px] fnm-text-muted truncate">{acc.email}</div>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
           </form>
         )}
 
         {tab === "otp" && (
           <form onSubmit={handleVerifyOtp} className="space-y-4">
-            <div className="p-3 rounded-xl bg-amber-500/12 border border-amber-500/30 text-xs">
-              <strong>Test-Mode OTP Active:</strong> Generates a real database-verified 6-digit OTP without requiring SMS gateway keys. Set <code>MSG91_AUTH_KEY</code> for live SMS in production.
-            </div>
+            {otpPreviewAllowed ? (
+              <div className="p-3 rounded-xl bg-amber-500/12 border border-amber-500/30 text-xs">
+                <strong>Development OTP Mode:</strong> Generates a hashed 6-digit OTP locally when MSG91/Twilio/Resend keys are unset. Production enforces real SMS/Email delivery and never previews OTPs.
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-green-600/10 border border-green-600/25 text-xs">
+                A 6-digit verification code will be sent securely to your registered mobile number or email.
+              </div>
+            )}
             <div>
               <label htmlFor="otp-contact" className="block text-xs font-bold mb-1">
                 Registered Phone or Email

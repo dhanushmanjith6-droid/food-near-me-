@@ -30,6 +30,7 @@ async function run() {
   const health = await req("/api/health");
   assert.equal(health.status, 200);
   assert.equal(health.json.status, "ok");
+  assert.equal(typeof health.json.runtime.demoAccountsEnabled, "boolean");
 
   for (const route of ["/", "/subscriptions", "/orders", "/chef", "/delivery", "/admin"]) {
     const page = await req(route);
@@ -38,11 +39,31 @@ async function run() {
   }
   console.log("   All 6 frontend pages rendered 200 OK.");
 
-  console.log("2. Testing Catalog, Bilingual Fields & AI endpoints...");
+  console.log("2. Testing Public Catalog PII Isolation & Personalized AI endpoints...");
   const cat = await req("/api/catalog?locality=Madhapur,%20Hyderabad");
   assert.equal(cat.status, 200);
   assert.ok(cat.json.chefs.length >= 3);
-  assert.ok(cat.json.dishes.length >= 10);
+  const FORBIDDEN_CHEF_FIELDS = [
+    "user_id",
+    "identity_doc_type",
+    "identity_doc_number_masked",
+    "fssai_license_number",
+    "available_earnings",
+    "total_earnings",
+    "verified_by",
+    "verification_notes",
+  ];
+  for (const chef of cat.json.chefs) {
+    for (const secretField of FORBIDDEN_CHEF_FIELDS) {
+      assert.equal(
+        secretField in chef,
+        false,
+        `SECURITY LEAK: Public catalog must NEVER expose chef.${secretField}`
+      );
+    }
+    assert.equal(typeof chef.fssai_verified, "boolean");
+  }
+  console.log("   Public catalog chef projection verified — zero private fields leaked.");
 
   const aiSearch = await req("/api/ai/search", {
     method: "POST",
@@ -58,9 +79,8 @@ async function run() {
   });
   assert.equal(aiPlan.status, 200);
   assert.equal(aiPlan.json.plan.length, 3);
-  console.log("   Catalog & AI endpoints verified.");
 
-  console.log("3. Testing Customer login, Cart, Quotes, Order Placement & Server Razorpay HMAC...");
+  console.log("3. Testing Customer login, Personalized AI, Transactional Checkout & Razorpay HMAC...");
   const custLogin = await req("/api/auth/login", {
     method: "POST",
     body: { identifier: "ananya@foodnearme.in", password: "Customer@123" },
@@ -68,6 +88,11 @@ async function run() {
   assert.equal(custLogin.status, 200);
   const custCookie = custLogin.cookie;
   assert.ok(custCookie.includes("fnm_session="));
+
+  const recs = await req("/api/ai/recommendations?lang=en", {}, custCookie);
+  assert.equal(recs.status, 200);
+  assert.ok(recs.json.dishes.length > 0);
+  assert.ok(recs.json.signalsUsed.length > 0);
 
   const cartRes = await req(
     "/api/cart",
@@ -85,10 +110,13 @@ async function run() {
   assert.equal(quoteRes.status, 200);
   assert.ok(quoteRes.json.recommended);
 
-  const orderRes = await req(
+  // Transactional Checkout: creates checkout_session ONLY (orderId === null before payment!)
+  const idemKey = `e2e_idem_${Date.now()}`;
+  const initRes = await req(
     "/api/orders",
     {
       method: "POST",
+      headers: { "Idempotency-Key": idemKey },
       body: {
         addressId: "addr_cust_01",
         paymentMethod: "razorpay",
@@ -98,16 +126,36 @@ async function run() {
     },
     custCookie
   );
-  assert.equal(orderRes.status, 201);
-  const { orderId, payment } = orderRes.json;
+  assert.equal(initRes.status, 201);
+  assert.equal(initRes.json.requiresOnlinePayment, true);
+  assert.equal(initRes.json.orderId, null, "Order MUST NOT exist before Razorpay verification");
+  const { checkoutSessionId, payment } = initRes.json;
 
-  // Tampered Razorpay signature must fail
+  // Retry with same Idempotency-Key returns same checkout session
+  const retryRes = await req(
+    "/api/orders",
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": idemKey },
+      body: {
+        addressId: "addr_cust_01",
+        paymentMethod: "razorpay",
+        couponCode: "HOME50",
+      },
+    },
+    custCookie
+  );
+  assert.equal(retryRes.status, 201);
+  assert.equal(retryRes.json.reusedIdempotentSession, true);
+  assert.equal(retryRes.json.checkoutSessionId, checkoutSessionId);
+
+  // Tampered Razorpay signature must fail and keep cart intact
   const badVerify = await req(
     "/api/payments/verify",
     {
       method: "POST",
       body: {
-        orderId,
+        checkoutSessionId,
         razorpayOrderId: payment.providerOrderId,
         razorpayPaymentId: "pay_tampered_1",
         razorpaySignature: "invalid",
@@ -117,14 +165,27 @@ async function run() {
   );
   assert.equal(badVerify.status, 400);
 
-  // Valid Test-Mode HMAC verification succeeds
+  // Re-initiate fresh session & complete valid HMAC verification
+  const freshInit = await req(
+    "/api/orders",
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": `${idemKey}_2` },
+      body: {
+        addressId: "addr_cust_01",
+        paymentMethod: "razorpay",
+        couponCode: "HOME50",
+      },
+    },
+    custCookie
+  );
   const okVerify = await req(
     "/api/payments/verify",
     {
       method: "POST",
       body: {
-        orderId,
-        razorpayOrderId: payment.providerOrderId,
+        checkoutSessionId: freshInit.json.checkoutSessionId,
+        razorpayOrderId: freshInit.json.payment.providerOrderId,
         razorpayPaymentId: `pay_e2e_${Date.now()}`,
         useTestModeCheckout: true,
       },
@@ -133,9 +194,21 @@ async function run() {
   );
   assert.equal(okVerify.status, 200);
   assert.equal(okVerify.json.verified, true);
-  console.log(`   Customer placed & cryptographically verified order ${orderRes.json.orderNumber}.`);
+  assert.ok(okVerify.json.orderId);
+  const orderId = okVerify.json.orderId;
+  console.log(`   Transactional checkout verified & committed order ${okVerify.json.orderNumber}.`);
 
-  console.log("4. Testing Home Chef order acceptance & automatic Smart Multi-Provider Dispatch...");
+  console.log("4. Testing Live SSE Delivery Stream & Home Chef Auto-Dispatch...");
+  const ac = new AbortController();
+  const sseRes = await fetch(`${BASE}/api/orders/${orderId}/stream`, {
+    headers: { Cookie: custCookie },
+    signal: ac.signal,
+  });
+  assert.equal(sseRes.status, 200);
+  assert.ok(sseRes.headers.get("content-type")?.includes("text/event-stream"));
+  ac.abort();
+  console.log("   Live SSE stream endpoint verified (200 text/event-stream).");
+
   const chefLogin = await req("/api/auth/login", {
     method: "POST",
     body: { identifier: "lakshmi@foodnearme.in", password: "Chef@123" },
@@ -168,7 +241,7 @@ async function run() {
   assert.equal(forbiddenRes.status, 403, "Unauthorized chef MUST get 403 Forbidden");
   console.log("   RBAC order isolation confirmed (HTTP 403).");
 
-  console.log("6. Testing Admin Overview, Pending Verification & Dynamic Commission...");
+  console.log("6. Testing Admin Overview Analytics, Reconciliation & Verification...");
   const adminLogin = await req("/api/auth/login", {
     method: "POST",
     body: { identifier: "admin@foodnearme.in", password: "Admin@123" },
@@ -179,7 +252,8 @@ async function run() {
   const overview = await req("/api/admin/overview", {}, adminCookie);
   assert.equal(overview.status, 200);
   assert.equal(overview.json.providers.length, 6);
-  assert.ok(overview.json.kpis.total_orders >= 3);
+  assert.ok(overview.json.analytics.checkoutFunnel.completedSessions >= 1);
+  assert.ok(overview.json.analytics.topChefs.length >= 1);
 
   const verifyChef = await req(
     "/api/admin/actions",
@@ -187,7 +261,7 @@ async function run() {
     adminCookie
   );
   assert.equal(verifyChef.status, 200);
-  console.log("   Admin dashboard, 6 delivery providers & chef verification flow verified.");
+  console.log("   Admin analytics, checkout funnel & chef verification verified.");
 
   console.log("\nALL E2E LIVE SERVER CHECKS PASSED 100%!");
 }

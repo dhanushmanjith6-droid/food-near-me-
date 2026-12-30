@@ -391,6 +391,34 @@ export default function ChefDashboardPage() {
         </button>
       </div>
 
+      {/* PHASE 4: LIVE KITCHEN PREP QUEUE (KDS) & LOW-STOCK BAR */}
+      <div className="p-4 rounded-2xl fnm-surface-soft border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="font-extrabold text-orange-600 uppercase tracking-wider">Live Kitchen Queue</span>
+          <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] font-bold">
+            New: {data.orders.filter((o) => o.status === "placed").length}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] font-bold">
+            Cooking: {data.orders.filter((o) => ["chef_accepted", "preparing"].includes(o.status)).length}
+          </span>
+          <span className="px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] font-bold text-green-600">
+            Dispatched / Ready: {data.orders.filter((o) => ["ready_for_pickup", "rider_assigned", "picked_up", "out_for_delivery"].includes(o.status)).length}
+          </span>
+          {data.dishes.filter((d) => d.daily_stock <= 5).length > 0 && (
+            <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-400 font-bold">
+              Low Stock Dishes: {data.dishes.filter((d) => d.daily_stock <= 5).length}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={loadDashboard}
+          className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-bold hover:border-orange-500 cursor-pointer"
+        >
+          ↻ Sync Kitchen Queue
+        </button>
+      </div>
+
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-4 rounded-2xl fnm-surface">

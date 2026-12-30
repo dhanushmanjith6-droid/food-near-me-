@@ -32,6 +32,9 @@ const REQUIRED_DELIVERY_TABLES = [
   "delivery_pricing",
   "provider_credentials",
   "delivery_assignments",
+  "checkout_sessions",
+  "otp_codes",
+  "payment_reconciliation_logs",
 ];
 
 const migDir = path.join(process.cwd(), "supabase", "migrations");

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { verifyRazorpayWebhookSignature } from "@/lib/payments";
+import { reconcileCheckoutSession } from "@/lib/checkout";
 import { getDb } from "@/lib/db";
 
 export async function POST(request: Request) {
@@ -20,21 +21,20 @@ export async function POST(request: Request) {
 
     const entity = payload.payload?.payment?.entity;
     if (entity?.order_id && payload.event === "payment.captured") {
-      const db = getDb();
-      db.prepare(`
-        UPDATE payments
-        SET provider_payment_id = COALESCE(?, provider_payment_id),
-            signature_verified = 1,
-            status = 'captured',
-            updated_at = datetime('now')
-        WHERE provider_order_id = ?
-      `).run(entity.id ?? null, entity.order_id);
+      // Idempotently convert any pending checkout_session into a confirmed order!
+      const reconciled = await reconcileCheckoutSession({
+        providerOrderId: entity.order_id,
+        confirmedPaymentId: entity.id || `pay_wh_${Date.now()}`,
+        actor: "webhook",
+      });
+      return NextResponse.json({ received: true, reconciled });
+    }
 
-      db.prepare(`
-        UPDATE orders
-        SET payment_status = 'paid', updated_at = datetime('now')
-        WHERE id IN (SELECT order_id FROM payments WHERE provider_order_id = ?)
-      `).run(entity.order_id);
+    if (entity?.order_id && payload.event === "payment.failed") {
+      const db = getDb();
+      db.prepare(
+        "UPDATE checkout_sessions SET status = 'failed', updated_at = datetime('now') WHERE provider_order_id = ? AND converted_order_id IS NULL"
+      ).run(entity.order_id);
     }
 
     return NextResponse.json({ received: true });

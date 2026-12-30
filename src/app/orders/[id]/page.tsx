@@ -112,6 +112,7 @@ export default function LiveOrderTrackingPage() {
   const [data, setData] = useState<OrderTrackingResponse | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [liveConnected, setLiveConnected] = useState(false);
 
   const loadTracking = async () => {
     try {
@@ -129,13 +130,47 @@ export default function LiveOrderTrackingPage() {
   };
 
   useEffect(() => {
-    if (user) {
-      loadTracking();
-      const iv = setInterval(loadTracking, 15_000);
-      return () => clearInterval(iv);
-    } else {
+    if (!user) {
       setLoading(false);
+      return;
     }
+    loadTracking();
+
+    // PHASE 4 — Real-Time Server-Sent Events (SSE) Live Order & Rider Stream
+    const es = new EventSource(`/api/orders/${params.id}/stream`);
+    es.onopen = () => setLiveConnected(true);
+    es.onerror = () => setLiveConnected(false);
+    es.addEventListener("tracking", (ev) => {
+      try {
+        const update = JSON.parse((ev as MessageEvent).data) as {
+          orderStatus?: string;
+          paymentStatus?: string;
+          activeDelivery?: OrderTrackingResponse["activeDelivery"];
+          deliveryEvents?: OrderTrackingResponse["deliveryEvents"];
+        };
+        setData((prev) =>
+          prev
+            ? {
+                ...prev,
+                order: {
+                  ...prev.order,
+                  status: update.orderStatus || prev.order.status,
+                  payment_status: update.paymentStatus || prev.order.payment_status,
+                },
+                activeDelivery: update.activeDelivery ?? prev.activeDelivery,
+                deliveryEvents: update.deliveryEvents ?? prev.deliveryEvents,
+              }
+            : prev
+        );
+      } catch {
+        // ignore malformed stream chunks
+      }
+    });
+
+    return () => {
+      es.close();
+      setLiveConnected(false);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, params.id]);
 
@@ -211,13 +246,25 @@ export default function LiveOrderTrackingPage() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={loadTracking}
-          className="px-4 py-2 rounded-xl fnm-surface text-xs font-bold flex items-center gap-1.5 hover:border-orange-500 cursor-pointer"
-        >
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh Live Status
-        </button>
+        <div className="flex items-center gap-2">
+          <span
+            className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 ${
+              liveConnected
+                ? "bg-green-600/15 text-green-700 dark:text-green-400"
+                : "bg-[var(--bg-surface-soft)] fnm-text-muted"
+            }`}
+          >
+            <span className={`h-2 w-2 rounded-full ${liveConnected ? "bg-green-600 animate-pulse" : "bg-zinc-400"}`} />
+            {liveConnected ? "Live SSE Connected" : "Reconnecting..."}
+          </span>
+          <button
+            type="button"
+            onClick={loadTracking}
+            className="px-4 py-2 rounded-xl fnm-surface text-xs font-bold flex items-center gap-1.5 hover:border-orange-500 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          </button>
+        </div>
       </div>
 
       {/* 9-Stage Delivery Milestone Progress */}

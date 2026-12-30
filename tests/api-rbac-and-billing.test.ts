@@ -48,7 +48,7 @@ describe("FoodNearMe Security, Auth, Geo & Dynamic Billing Suite", () => {
     });
   });
 
-  test("Phone masking, sliding-window rate limiter, and single-use OTP verification", () => {
+  test("Phone masking, sliding-window rate limiter, and single-use OTP verification", async () => {
     assert.equal(maskPhone("+919848000002"), "+91 ******0002");
 
     const key = `test_rl_${Date.now()}`;
@@ -56,12 +56,12 @@ describe("FoodNearMe Security, Auth, Geo & Dynamic Billing Suite", () => {
     assert.equal(checkRateLimit(key, 2, 10_000).allowed, true);
     assert.equal(checkRateLimit(key, 2, 10_000).allowed, false);
 
-    const otp = issueOtpCode("+919848000002");
-    assert.equal(otp.mode, "test_mode");
-    assert.equal(otp.testOtpPreview?.length, 6);
-    assert.equal(verifyOtpCode("+919848000002", otp.testOtpPreview!), true);
+    const otp = await issueOtpCode("+919848000002");
+    assert.equal(otp.mode, "dev_sandbox");
+    assert.equal(otp.devOtpPreview?.length, 6);
+    assert.equal(await verifyOtpCode("+919848000002", otp.devOtpPreview!), true);
     // Replay of already-used OTP must fail
-    assert.equal(verifyOtpCode("+919848000002", otp.testOtpPreview!), false);
+    assert.equal(await verifyOtpCode("+919848000002", otp.devOtpPreview!), false);
   });
 
   test("Hyderabad Haversine road distance & Google Maps two-wheeler navigation link", () => {

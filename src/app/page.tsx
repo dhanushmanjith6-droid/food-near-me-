@@ -39,7 +39,7 @@ interface ChefCard {
   bio_te: string | null;
   specialties: string[];
   locality: string;
-  fssai_license_number: string | null;
+  fssai_verified: boolean;
   kitchen_photo_urls: string[];
   avg_prep_time_mins: number;
   rating_avg: number;
@@ -69,9 +69,21 @@ interface DishCard {
   kitchen_name: string;
   kitchen_name_te: string | null;
   chef_locality: string;
-  fssai_license_number: string | null;
+  fssai_verified: boolean;
   image_url: string;
   distanceKm: number;
+}
+
+interface PersonalizedPick {
+  id: string;
+  name: string;
+  name_te: string | null;
+  price: number;
+  cuisine: string;
+  kitchen_name: string;
+  image_url: string;
+  rating_avg: number;
+  matchReason: string;
 }
 
 interface SubPlan {
@@ -129,7 +141,13 @@ export default function HomePage() {
   const [spice, setSpice] = useState("all");
   const [maxPrice, setMaxPrice] = useState<string>("");
 
-  // AI quick recommendation banner
+  // AI personalized rail & quick search banner
+  const [personalized, setPersonalized] = useState<{
+    headline: string;
+    signalsUsed: string[];
+    dishes: PersonalizedPick[];
+    disclaimer: string;
+  } | null>(null);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [aiDisclaimer, setAiDisclaimer] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
@@ -168,6 +186,15 @@ export default function HomePage() {
     loadCatalog();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locality, selectedCategory, selectedChefId, dietary, spice, maxPrice]);
+
+  useEffect(() => {
+    fetch(`/api/ai/recommendations?lang=${lang}`, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.dishes?.length) setPersonalized(d);
+      })
+      .catch(() => {});
+  }, [user?.id, lang, favourites.length]);
 
   useEffect(() => {
     const dialog = dishDialogRef.current;
@@ -585,6 +612,58 @@ export default function HomePage() {
           </div>
         </section>
 
+        {/* PHASE 5: PERSONALIZED AI RECOMMENDATIONS RAIL */}
+        {personalized && personalized.dishes.length > 0 && (
+          <section className="rounded-3xl p-6 bg-gradient-to-br from-orange-600/8 via-[var(--bg-surface)] to-green-600/8 border border-orange-600/20 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-orange-600">
+                  <Sparkles className="h-3.5 w-3.5" /> Personalized For You
+                </span>
+                <h2 className="text-lg sm:text-xl font-extrabold mt-0.5">{personalized.headline}</h2>
+              </div>
+              {personalized.signalsUsed.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {personalized.signalsUsed.map((s) => (
+                    <span key={s} className="px-2.5 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold fnm-text-secondary">
+                      {s}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {personalized.dishes.map((pick) => (
+                <div key={pick.id} className="p-3.5 rounded-2xl fnm-surface flex flex-col justify-between gap-3 hover:border-orange-500 transition-colors">
+                  <div className="flex items-center gap-3">
+                    <img src={pick.image_url} alt={pick.name} className="h-16 w-16 rounded-2xl object-cover shrink-0" />
+                    <div className="min-w-0">
+                      <span className="inline-block px-2 py-0.5 rounded-md bg-green-600/12 text-green-700 dark:text-green-400 text-[10px] font-extrabold mb-1">
+                        {pick.matchReason}
+                      </span>
+                      <h3 className="font-bold text-xs line-clamp-2">
+                        {lang === "te" && pick.name_te ? pick.name_te : pick.name}
+                      </h3>
+                      <p className="text-[11px] fnm-text-muted truncate">{pick.kitchen_name}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
+                    <span className="font-extrabold text-sm text-orange-600">₹{pick.price}</span>
+                    <button
+                      type="button"
+                      onClick={() => addToCart(pick.id, 1)}
+                      className="px-3 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      + Add
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="text-[10px] fnm-text-muted">{personalized.disclaimer}</p>
+          </section>
+        )}
+
         {/* 6. POPULAR HOMEMADE DISHES */}
         <section id="explore-dishes" className="space-y-4">
           <div className="flex items-center justify-between">
@@ -863,8 +942,8 @@ export default function HomePage() {
                     {lang === "te" && activeDish.name_te ? activeDish.name_te : activeDish.name}
                   </h1>
                   <p className="text-xs fnm-text-muted mt-0.5">
-                    {activeDish.kitchen_name} · {activeDish.chef_locality} · FSSAI{" "}
-                    {activeDish.fssai_license_number || "Verified"}
+                    {activeDish.kitchen_name} · {activeDish.chef_locality} ·{" "}
+                    {activeDish.fssai_verified ? "FSSAI Verified Home Kitchen" : "Local Home Kitchen"}
                   </p>
                 </div>
                 <span className="text-2xl font-extrabold text-orange-600">₹{activeDish.price}</span>

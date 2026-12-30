@@ -3,6 +3,8 @@ import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { issueOtpCode, verifyOtpCode, setSessionCookie } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/security";
+import { supaGetUserForLogin, useSupabaseBackend } from "@/lib/supabase-store";
+import { getSupabaseAdminClient } from "@/lib/supabase";
 import type { UserRole } from "@/lib/types";
 
 const otpSchema = z.discriminatedUnion("action", [
@@ -32,35 +34,41 @@ export async function POST(request: Request) {
     }
 
     if (parsed.data.action === "send") {
-      const issued = issueOtpCode(parsed.data.contact);
+      const issued = await issueOtpCode(parsed.data.contact);
+      if (!issued.delivered) {
+        return NextResponse.json(
+          {
+            sent: false,
+            error: issued.error || "SMS/Email OTP provider unavailable.",
+          },
+          { status: 503 }
+        );
+      }
+
       return NextResponse.json({
         sent: true,
         mode: issued.mode,
-        testOtpPreview: issued.testOtpPreview,
+        provider: issued.provider,
+        // Strictly omitted in production!
+        ...(issued.devOtpPreview ? { devOtpPreview: issued.devOtpPreview } : {}),
         expiresInSeconds: issued.expiresInSeconds,
         message:
-          issued.mode === "test_mode"
-            ? `Test Mode OTP generated (${issued.testOtpPreview}). Configure MSG91_AUTH_KEY in .env.local for live SMS delivery.`
-            : "Verification OTP sent to your phone/email.",
+          issued.mode === "dev_sandbox"
+            ? "Development sandbox OTP generated. Production automatically disables previews and sends via MSG91/Twilio/Resend."
+            : `Verification OTP sent securely via ${issued.provider}.`,
       });
     }
 
-    const ok = verifyOtpCode(parsed.data.contact, parsed.data.code);
+    const ok = await verifyOtpCode(parsed.data.contact, parsed.data.code);
     if (!ok) {
-      return NextResponse.json({ error: "Invalid or expired 6-digit OTP." }, { status: 400 });
+      return NextResponse.json(
+        { error: "Invalid, expired, or locked 6-digit OTP. Request a fresh code." },
+        { status: 400 }
+      );
     }
 
-    const db = getDb();
     const contact = parsed.data.contact.trim();
-    const user = db
-      .prepare(
-        `SELECT u.*, cp.id as chef_id, dp.id as delivery_partner_id
-         FROM users u
-         LEFT JOIN chef_profiles cp ON cp.user_id = u.id
-         LEFT JOIN delivery_partners dp ON dp.user_id = u.id
-         WHERE LOWER(u.email) = LOWER(?) OR u.phone = ?`
-      )
-      .get(contact, contact) as
+    let user:
       | {
           id: string;
           email: string | null;
@@ -72,7 +80,23 @@ export async function POST(request: Request) {
           chef_id: string | null;
           delivery_partner_id: string | null;
         }
+      | null
       | undefined;
+
+    if (useSupabaseBackend()) {
+      user = await supaGetUserForLogin(contact);
+    } else {
+      const db = getDb();
+      user = db
+        .prepare(
+          `SELECT u.*, cp.id as chef_id, dp.id as delivery_partner_id
+           FROM users u
+           LEFT JOIN chef_profiles cp ON cp.user_id = u.id
+           LEFT JOIN delivery_partners dp ON dp.user_id = u.id
+           WHERE LOWER(u.email) = LOWER(?) OR u.phone = ?`
+        )
+        .get(contact, contact) as typeof user;
+    }
 
     if (!user) {
       return NextResponse.json({
@@ -86,7 +110,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Account is suspended." }, { status: 403 });
     }
 
-    db.prepare("UPDATE users SET phone_verified = 1 WHERE id = ?").run(user.id);
+    if (useSupabaseBackend()) {
+      await getSupabaseAdminClient()!
+        .from("users")
+        .update({ phone_verified: true })
+        .eq("id", user.id);
+    } else {
+      getDb().prepare("UPDATE users SET phone_verified = 1 WHERE id = ?").run(user.id);
+    }
+
     await setSessionCookie(user.id, user.role);
 
     return NextResponse.json({

@@ -157,6 +157,60 @@ export async function GET() {
       .prepare("SELECT * FROM delivery_audit_logs ORDER BY created_at DESC LIMIT 25")
       .all();
 
+    // PHASE 2 & 5 — Checkout Funnel, Payment Reconciliation & Top Performers Analytics
+    const checkoutStats = db
+      .prepare(
+        `SELECT
+           COUNT(*) as total_sessions,
+           SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) as completed_sessions,
+           SUM(CASE WHEN status = 'awaiting_payment' THEN 1 ELSE 0 END) as awaiting_sessions,
+           SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) as failed_sessions
+         FROM checkout_sessions`
+      )
+      .get() as Record<string, number>;
+
+    const pendingCheckoutSessions = db
+      .prepare(
+        `SELECT cs.id, cs.provider_order_id, cs.payment_method, cs.status, cs.pricing_snapshot,
+                cs.created_at, u.full_name as customer_name, cp.kitchen_name
+         FROM checkout_sessions cs
+         JOIN users u ON u.id = cs.customer_id
+         JOIN chef_profiles cp ON cp.id = cs.chef_id
+         WHERE cs.converted_order_id IS NULL
+         ORDER BY cs.created_at DESC LIMIT 20`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const reconciliationLogs = db
+      .prepare("SELECT * FROM payment_reconciliation_logs ORDER BY created_at DESC LIMIT 20")
+      .all();
+
+    const topChefsAnalytics = db
+      .prepare(
+        `SELECT cp.id, cp.kitchen_name, cp.locality, cp.rating_avg,
+                COUNT(o.id) as order_count,
+                COALESCE(ROUND(SUM(o.total_amount), 2), 0) as gmv,
+                COALESCE(ROUND(SUM(o.commission_amount), 2), 0) as commission_generated
+         FROM chef_profiles cp
+         LEFT JOIN orders o ON o.chef_id = cp.id AND o.status NOT IN ('cancelled', 'rejected')
+         WHERE cp.verification_status = 'verified'
+         GROUP BY cp.id
+         ORDER BY gmv DESC LIMIT 6`
+      )
+      .all();
+
+    const topDishesAnalytics = db
+      .prepare(
+        `SELECT fi.id, fi.name, fi.cuisine, fi.price, fi.order_count, fi.rating_avg, fi.daily_stock, cp.kitchen_name
+         FROM food_items fi
+         JOIN chef_profiles cp ON cp.id = fi.chef_id
+         ORDER BY fi.order_count DESC LIMIT 6`
+      )
+      .all();
+
+    const totalSess = Number(checkoutStats.total_sessions || 0);
+    const completedSess = Number(checkoutStats.completed_sessions || 0);
+
     return NextResponse.json({
       kpis: {
         totalCustomers: roleMap.get("customer") ?? 0,
@@ -170,6 +224,22 @@ export async function GET() {
         ).length,
         ...revenueStats,
         ...deliveryStats,
+      },
+      analytics: {
+        checkoutFunnel: {
+          totalSessions: totalSess,
+          completedSessions: completedSess,
+          awaitingPaymentSessions: Number(checkoutStats.awaiting_sessions || 0),
+          failedSessions: Number(checkoutStats.failed_sessions || 0),
+          conversionRatePercent: totalSess > 0 ? Math.round((completedSess / totalSess) * 100) : 100,
+        },
+        topChefs: topChefsAnalytics,
+        topDishes: topDishesAnalytics,
+        pendingCheckoutSessions: pendingCheckoutSessions.map((s) => ({
+          ...s,
+          pricing_snapshot: JSON.parse(String(s.pricing_snapshot || "{}")),
+        })),
+        reconciliationLogs,
       },
       settings: getPlatformSettings(),
       users,

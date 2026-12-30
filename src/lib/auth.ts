@@ -1,7 +1,16 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
 import { getDb, generateId } from "./db";
-import { signSessionToken, verifySessionToken } from "./security";
+import {
+  hashOtpCode,
+  signSessionToken,
+  verifyOtpCodeHash,
+  verifySessionToken,
+} from "./security";
+import { dispatchOtpMessage } from "./sms";
+import { isProductionRuntimeEnv } from "./env";
+import { supaGetUserById, useSupabaseBackend } from "./supabase-store";
+import { getSupabaseAdminClient } from "./supabase";
 import type { SessionUser, UserRole } from "./types";
 
 export const SESSION_COOKIE_NAME = "fnm_session";
@@ -12,9 +21,15 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   return getUserFromToken(token);
 }
 
-export function getUserFromToken(token: string | undefined | null): SessionUser | null {
+export async function getUserFromToken(
+  token: string | undefined | null
+): Promise<SessionUser | null> {
   const payload = verifySessionToken(token);
   if (!payload) return null;
+
+  if (useSupabaseBackend()) {
+    return supaGetUserById(payload.userId);
+  }
 
   const db = getDb();
   const row = db
@@ -66,7 +81,7 @@ export async function setSessionCookie(userId: string, role: UserRole): Promise<
   cookieStore.set(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isProductionRuntimeEnv(),
     path: "/",
     maxAge: 60 * 60 * 24 * 7,
   });
@@ -99,44 +114,130 @@ export class AuthError extends Error {
   }
 }
 
-// OTP Generation & Verification (Test Mode unless MSG91/Twilio is configured)
-export function issueOtpCode(contact: string, purpose = "login"): {
+/**
+ * Hardened OTP Issuance:
+ * - Stores ONLY HMAC-SHA256 hashed OTP in database (never plaintext)
+ * - Dispatches real SMS/Email via MSG91, Twilio, or Resend
+ * - NEVER returns OTP previews in production
+ */
+export async function issueOtpCode(
+  contact: string,
+  purpose = "login"
+): Promise<{
   otpId: string;
-  mode: "test_mode" | "live";
-  testOtpPreview?: string;
+  delivered: boolean;
+  provider: string;
+  mode: "dev_sandbox" | "live";
+  devOtpPreview?: string;
   expiresInSeconds: number;
-} {
-  const db = getDb();
+  error?: string;
+}> {
+  const normalizedContact = contact.trim().toLowerCase();
   const code = String(crypto.randomInt(100000, 999999));
-  const id = generateId("otp");
+  const codeHash = hashOtpCode(normalizedContact, code);
   const expiresAt = new Date(Date.now() + 5 * 60 * 1000).toISOString();
 
-  db.prepare(
-    "INSERT INTO otp_codes (id, contact, code, purpose, expires_at) VALUES (?, ?, ?, ?, ?)"
-  ).run(id, contact.trim().toLowerCase(), code, purpose, expiresAt);
+  // Dispatch first so we fail cleanly if production lacks an SMS/Email gateway
+  const dispatch = await dispatchOtpMessage(contact.trim(), code);
+  if (!dispatch.delivered) {
+    return {
+      otpId: "",
+      delivered: false,
+      provider: dispatch.provider,
+      mode: "live",
+      expiresInSeconds: 0,
+      error: dispatch.error,
+    };
+  }
 
-  const isLiveSms = Boolean(process.env.MSG91_AUTH_KEY && process.env.SMS_PROVIDER !== "test_mode");
+  let otpId = generateId("otp");
+  if (useSupabaseBackend()) {
+    const client = getSupabaseAdminClient()!;
+    const { data, error } = await client
+      .from("otp_codes")
+      .insert({
+        contact: normalizedContact,
+        code_hash: codeHash,
+        purpose,
+        attempts: 0,
+        max_attempts: 5,
+        verified: false,
+        expires_at: expiresAt,
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error(error.message);
+    otpId = data.id;
+  } else {
+    const db = getDb();
+    db.prepare(
+      `INSERT INTO otp_codes (id, contact, code_hash, purpose, attempts, max_attempts, verified, expires_at)
+       VALUES (?, ?, ?, ?, 0, 5, 0, ?)`
+    ).run(otpId, normalizedContact, codeHash, purpose, expiresAt);
+  }
+
   return {
-    otpId: id,
-    mode: isLiveSms ? "live" : "test_mode",
-    testOtpPreview: isLiveSms ? undefined : code,
+    otpId,
+    delivered: true,
+    provider: dispatch.provider,
+    mode: dispatch.provider === "dev_sandbox" ? "dev_sandbox" : "live",
+    // Strictly undefined in production!
+    devOtpPreview: isProductionRuntimeEnv() ? undefined : dispatch.devOtpPreview,
     expiresInSeconds: 300,
   };
 }
 
-export function verifyOtpCode(contact: string, code: string): boolean {
+/**
+ * Hardened OTP Verification with constant-time hash comparison and 5-attempt lockout.
+ */
+export async function verifyOtpCode(contact: string, code: string): Promise<boolean> {
+  const normalizedContact = contact.trim().toLowerCase();
+  const nowIso = new Date().toISOString();
+
+  if (useSupabaseBackend()) {
+    const client = getSupabaseAdminClient()!;
+    const { data: row } = await client
+      .from("otp_codes")
+      .select("id, code_hash, attempts, max_attempts")
+      .eq("contact", normalizedContact)
+      .eq("verified", false)
+      .gt("expires_at", nowIso)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!row || row.attempts >= row.max_attempts) return false;
+    const valid = verifyOtpCodeHash(normalizedContact, code, row.code_hash);
+    if (!valid) {
+      await client
+        .from("otp_codes")
+        .update({ attempts: row.attempts + 1 })
+        .eq("id", row.id);
+      return false;
+    }
+    await client.from("otp_codes").update({ verified: true }).eq("id", row.id);
+    return true;
+  }
+
   const db = getDb();
   const row = db
     .prepare(
-      `SELECT id FROM otp_codes
-       WHERE contact = ? AND code = ? AND verified = 0 AND expires_at > ?
+      `SELECT id, code_hash, attempts, max_attempts FROM otp_codes
+       WHERE contact = ? AND verified = 0 AND expires_at > ?
        ORDER BY created_at DESC LIMIT 1`
     )
-    .get(contact.trim().toLowerCase(), code.trim(), new Date().toISOString()) as
-    | { id: string }
+    .get(normalizedContact, nowIso) as
+    | { id: string; code_hash: string; attempts: number; max_attempts: number }
     | undefined;
 
-  if (!row) return false;
+  if (!row || row.attempts >= row.max_attempts) return false;
+
+  const valid = verifyOtpCodeHash(normalizedContact, code, row.code_hash);
+  if (!valid) {
+    db.prepare("UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?").run(row.id);
+    return false;
+  }
+
   db.prepare("UPDATE otp_codes SET verified = 1 WHERE id = ?").run(row.id);
   return true;
 }

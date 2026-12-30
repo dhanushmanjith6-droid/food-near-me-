@@ -13,8 +13,9 @@ Copy `.env.example` and configure:
    - `supabase/migrations/002_multi_provider_delivery_schema.sql`
    - `supabase/migrations/003_rls_policies_and_storage.sql`
    - `supabase/migrations/004_seed_indian_marketplace.sql`
-3. Verify RLS is enabled across all 30 tables and that `provider_credentials`, `delivery_webhooks`, and `delivery_audit_logs` are restricted to `is_admin()` / `service_role`.
-4. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`.
+   - `supabase/migrations/005_transactional_checkout_and_production_hardening.sql` (strict `public_verified_chefs` view, hashed `otp_codes`, `checkout_sessions`, `payment_reconciliation_logs`, and atomic PL/pgSQL `complete_checkout_session` RPC)
+3. Verify RLS is enabled across all 30+ tables and that `provider_credentials`, `delivery_webhooks`, `delivery_audit_logs`, `otp_codes`, and `payment_reconciliation_logs` are restricted to `is_admin()` / `service_role`.
+4. Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`. Note: Production (`APP_ENV_MODE=production` / `NODE_ENV=production`) strictly requires Supabase PostgreSQL, strong `>= 32`-character random `SESSION_SECRET` & `CREDENTIALS_ENCRYPTION_KEY`, and real SMS/Email OTP credentials (`MSG91`, `Twilio`, or `Resend`) — demo account seeding and OTP previews are automatically disabled in production.
 
 ## 3. Razorpay Production Payments & Webhooks
 1. Generate Live API keys in Razorpay Dashboard → Settings → API Keys.

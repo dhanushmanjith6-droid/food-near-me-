@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/db";
 import { verifyPassword, checkRateLimit } from "@/lib/security";
 import { setSessionCookie } from "@/lib/auth";
+import { supaGetUserForLogin, useSupabaseBackend } from "@/lib/supabase-store";
 import type { UserRole } from "@/lib/types";
 
 const loginSchema = z.object({
@@ -25,16 +26,7 @@ export async function POST(request: Request) {
     }
 
     const identifier = parsed.data.identifier.trim();
-    const db = getDb();
-    const user = db
-      .prepare(
-        `SELECT u.*, cp.id as chef_id, dp.id as delivery_partner_id
-         FROM users u
-         LEFT JOIN chef_profiles cp ON cp.user_id = u.id
-         LEFT JOIN delivery_partners dp ON dp.user_id = u.id
-         WHERE LOWER(u.email) = LOWER(?) OR u.phone = ?`
-      )
-      .get(identifier, identifier) as
+    let user:
       | {
           id: string;
           email: string | null;
@@ -44,12 +36,28 @@ export async function POST(request: Request) {
           role: UserRole;
           status: string;
           preferred_language: "en" | "te";
-          phone_verified: number;
-          email_verified: number;
+          phone_verified: number | boolean;
+          email_verified: number | boolean;
           chef_id: string | null;
           delivery_partner_id: string | null;
         }
+      | null
       | undefined;
+
+    if (useSupabaseBackend()) {
+      user = await supaGetUserForLogin(identifier);
+    } else {
+      const db = getDb();
+      user = db
+        .prepare(
+          `SELECT u.*, cp.id as chef_id, dp.id as delivery_partner_id
+           FROM users u
+           LEFT JOIN chef_profiles cp ON cp.user_id = u.id
+           LEFT JOIN delivery_partners dp ON dp.user_id = u.id
+           WHERE LOWER(u.email) = LOWER(?) OR u.phone = ?`
+        )
+        .get(identifier, identifier) as typeof user;
+    }
 
     if (!user || !verifyPassword(parsed.data.password, user.password_hash)) {
       return NextResponse.json({ error: "Invalid email/phone or password." }, { status: 401 });

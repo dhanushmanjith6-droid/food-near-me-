@@ -3,6 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { hashPassword } from "./security";
+import { assertDatabaseConfiguredForProduction, isDemoSeedingAllowed } from "./env";
 
 const globalForDb = globalThis as unknown as {
   __foodnearmeDb?: DatabaseSync;
@@ -15,6 +16,9 @@ export function generateId(prefix = ""): string {
 }
 
 export function getDb(customPath?: string): DatabaseSync {
+  if (!customPath && process.env.FOODNEARME_DB_PATH !== ":memory:") {
+    assertDatabaseConfiguredForProduction();
+  }
   const targetPath =
     customPath ||
     process.env.FOODNEARME_DB_PATH ||
@@ -75,10 +79,47 @@ function initializeSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS otp_codes (
       id TEXT PRIMARY KEY,
       contact TEXT NOT NULL,
-      code TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
       purpose TEXT NOT NULL DEFAULT 'login',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 5,
       verified INTEGER NOT NULL DEFAULT 0,
       expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS checkout_sessions (
+      id TEXT PRIMARY KEY,
+      idempotency_key TEXT UNIQUE NOT NULL,
+      customer_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      chef_id TEXT NOT NULL REFERENCES chef_profiles(id),
+      address_id TEXT REFERENCES addresses(id),
+      address_snapshot TEXT NOT NULL,
+      items_snapshot TEXT NOT NULL,
+      pricing_snapshot TEXT NOT NULL,
+      payment_method TEXT NOT NULL CHECK (payment_method IN ('razorpay', 'cod')),
+      preferred_delivery_provider TEXT,
+      scheduled_for TEXT,
+      special_notes TEXT,
+      provider_order_id TEXT UNIQUE,
+      status TEXT NOT NULL DEFAULT 'awaiting_payment' CHECK (
+        status IN ('awaiting_payment', 'completed', 'expired', 'failed', 'cancelled')
+      ),
+      converted_order_id TEXT UNIQUE REFERENCES orders(id),
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS payment_reconciliation_logs (
+      id TEXT PRIMARY KEY,
+      checkout_session_id TEXT REFERENCES checkout_sessions(id) ON DELETE SET NULL,
+      order_id TEXT REFERENCES orders(id) ON DELETE SET NULL,
+      provider_order_id TEXT NOT NULL,
+      provider_payment_id TEXT,
+      action TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN ('reconciled_created', 'already_converted', 'still_pending', 'failed')),
+      details TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -558,10 +599,7 @@ function initializeSchema(db: DatabaseSync): void {
 }
 
 function seedDatabaseIfEmpty(db: DatabaseSync): void {
-  const row = db.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
-  if (row.count > 0) return;
-
-  // Platform settings (never hardcoded in logic)
+  // Always ensure reference metadata exists (settings, categories, delivery providers)
   const insertSetting = db.prepare(
     "INSERT OR IGNORE INTO platform_settings (key, value, description) VALUES (?, ?, ?)"
   );
@@ -571,6 +609,49 @@ function seedDatabaseIfEmpty(db: DatabaseSync): void {
   insertSetting.run("gst_percent", "5", "Applicable GST percentage on order subtotal");
   insertSetting.run("cod_enabled", "true", "Enable Cash on Delivery for eligible orders");
   insertSetting.run("max_delivery_radius_km", "15", "Maximum hyperlocal delivery radius in km");
+
+  const refCats = [
+    ["cat_andhra", "andhra-meals", "Andhra Meals & Thalis", "ఆంధ్ర భోజనం & థాలీ", "utensils", 1],
+    ["cat_biryani", "biryani-pulao", "Homemade Biryani & Pulao", "ఇంటి బిర్యానీ & పులావ్", "flame", 2],
+    ["cat_tiffin", "tiffin-breakfast", "Tiffins & Breakfast", "టిఫిన్లు & అల్పాహారం", "sunrise", 3],
+    ["cat_north", "north-indian", "North Indian Home Tiffins", "నార్త్ ఇండియన్ టిఫిన్", "bowl", 4],
+    ["cat_healthy", "healthy-diet", "Millet & Healthy Bowls", "సిరిధాన్యాలు & ఆరోగ్య భోజనం", "salad", 5],
+    ["cat_sweets", "sweets-snacks", "Telugu Sweets & Pickles", "పిండివంటలు & పచ్చళ్ళు", "cookie", 6],
+  ];
+  const insertRefCat = db.prepare(
+    "INSERT OR IGNORE INTO food_categories (id, slug, name, name_te, icon, sort_order) VALUES (?, ?, ?, ?, ?, ?)"
+  );
+  for (const c of refCats) insertRefCat.run(...c);
+
+  const refProviders = [
+    ["prov_own", "foodnearme_own", "FoodNearMe Delivery Partners", "own_fleet", "live", 1, 10, 96.5, 8, 22, 6, 12, 1, "/api/delivery/webhooks/foodnearme_own", "Native FoodNearMe verified rider fleet. Automatically assigns online local partners and acts as zero-commission fallback."],
+    ["prov_shadowfax", "shadowfax", "Shadowfax Hyperlocal", "hyperlocal_api", "sandbox", 1, 20, 94.2, 11, 28, 7.5, 15, 1, "/api/delivery/webhooks/shadowfax", "Official Shadowfax Flash Hyperlocal API. Configure API Token & HMAC Webhook Secret in Admin Control Panel for live mode."],
+    ["prov_shiprocket", "shiprocket_quick", "Shiprocket Quick", "hyperlocal_api", "sandbox", 1, 25, 92.8, 12, 26, 7, 14, 1, "/api/delivery/webhooks/shiprocket_quick", "Shiprocket Quick hyperlocal delivery API. Configure Bearer Token & Webhook Secret for production dispatches."],
+    ["prov_ondc", "ondc", "ONDC Logistics Network", "ondc_beckn", "sandbox", 1, 30, 90.5, 14, 24, 6.5, 15, 1, "/api/delivery/webhooks/ondc", "Open Network for Digital Commerce (Beckn Logistics v1.2). Configure Subscriber ID, Unique Key ID & Ed25519 signing key."],
+    ["prov_zomato", "zomato", "Zomato (Official Partner)", "official_partner_placeholder", "partner_approval_required", 0, 40, 95.0, 10, 32, 8.5, 10, 1, "/api/delivery/webhooks/zomato", "Official approved partner integration only. Returns PARTNER_APPROVAL_REQUIRED in production until approved Zomato credentials are installed."],
+    ["prov_swiggy", "swiggy", "Swiggy (Enterprise Partner)", "official_partner_placeholder", "partner_approval_required", 0, 45, 95.2, 10, 34, 8.5, 10, 1, "/api/delivery/webhooks/swiggy", "Official enterprise partner integration only. Returns PARTNER_APPROVAL_REQUIRED in production until approved Swiggy credentials are installed."],
+  ];
+  const insertRefProv = db.prepare(`
+    INSERT OR IGNORE INTO delivery_providers (
+      id, code, display_name, integration_type, approval_status, is_enabled, priority,
+      reliability_score, avg_pickup_mins, base_fee, per_km_fee, max_radius_km,
+      supports_live_tracking, webhook_endpoint_path, docs_setup_notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const insertRefPricing = db.prepare(`
+    INSERT OR IGNORE INTO delivery_pricing (id, provider_id, zone_name, base_fee, per_km_fee, surge_multiplier, free_delivery_threshold, delivery_commission_percent)
+    VALUES (?, ?, 'Hyderabad Metro', ?, ?, 1.0, 499, 5.0)
+  `);
+  for (const p of refProviders) {
+    insertRefProv.run(...p);
+    insertRefPricing.run(`prc_${p[1]}`, p[0], p[9], p[10]);
+  }
+
+  // SECURITY: Restrict demo account & sample marketplace seeding strictly to development!
+  if (!isDemoSeedingAllowed()) return;
+
+  const row = db.prepare("SELECT COUNT(*) as count FROM users").get() as { count: number };
+  if (row.count > 0) return;
 
   // Users
   const adminId = "usr_admin_01";
@@ -709,19 +790,9 @@ function seedDatabaseIfEmpty(db: DatabaseSync): void {
     "Kondapur, Hyderabad"
   );
 
-  // Food Categories
-  const cats = [
-    ["cat_andhra", "andhra-meals", "Andhra Meals & Thalis", "ఆంధ్ర భోజనం & థాలీ", "utensils", 1],
-    ["cat_biryani", "biryani-pulao", "Homemade Biryani & Pulao", "ఇంటి బిర్యానీ & పులావ్", "flame", 2],
-    ["cat_tiffin", "tiffin-breakfast", "Tiffins & Breakfast", "టిఫిన్లు & అల్పాహారం", "sunrise", 3],
-    ["cat_north", "north-indian", "North Indian Home Tiffins", "నార్త్ ఇండియన్ టిఫిన్", "bowl", 4],
-    ["cat_healthy", "healthy-diet", "Millet & Healthy Bowls", "సిరిధాన్యాలు & ఆరోగ్య భోజనం", "salad", 5],
-    ["cat_sweets", "sweets-snacks", "Telugu Sweets & Pickles", "పిండివంటలు & పచ్చళ్ళు", "cookie", 6],
-  ];
-  const insertCat = db.prepare(
-    "INSERT INTO food_categories (id, slug, name, name_te, icon, sort_order) VALUES (?, ?, ?, ?, ?, ?)"
-  );
-  for (const c of cats) insertCat.run(...c);
+  // Food Categories (already seeded above via INSERT OR IGNORE)
+  const cats: never[] = [];
+  for (const c of cats) void c;
 
   // Food Items + Images
   const items = [
@@ -1021,31 +1092,7 @@ function seedDatabaseIfEmpty(db: DatabaseSync): void {
   insertCoupon.run("cpn_telugu20", "TELUGU20", "20% off on Andhra & Telugu Home Meals", "percent", 20, 249, 120, "2027-12-31T23:59:59Z");
   insertCoupon.run("cpn_tiffin15", "TIFFIN15", "15% off on Daily Tiffins & Bowls", "percent", 15, 140, 100, "2027-12-31T23:59:59Z");
 
-  // Multi-Platform Delivery Providers
-  const providers = [
-    ["prov_own", "foodnearme_own", "FoodNearMe Delivery Partners", "own_fleet", "live", 1, 10, 96.5, 8, 22, 6, 12, 1, "/api/delivery/webhooks/foodnearme_own", "Native FoodNearMe verified rider fleet. Automatically assigns online local partners and acts as zero-commission fallback."],
-    ["prov_shadowfax", "shadowfax", "Shadowfax Hyperlocal", "hyperlocal_api", "sandbox", 1, 20, 94.2, 11, 28, 7.5, 15, 1, "/api/delivery/webhooks/shadowfax", "Official Shadowfax Flash Hyperlocal API. Configure API Token & HMAC Webhook Secret in Admin Control Panel for live mode."],
-    ["prov_shiprocket", "shiprocket_quick", "Shiprocket Quick", "hyperlocal_api", "sandbox", 1, 25, 92.8, 12, 26, 7, 14, 1, "/api/delivery/webhooks/shiprocket_quick", "Shiprocket Quick hyperlocal delivery API. Configure Bearer Token & Webhook Secret for production dispatches."],
-    ["prov_ondc", "ondc", "ONDC Logistics Network", "ondc_beckn", "sandbox", 1, 30, 90.5, 14, 24, 6.5, 15, 1, "/api/delivery/webhooks/ondc", "Open Network for Digital Commerce (Beckn Logistics v1.2). Configure Subscriber ID, Unique Key ID & Ed25519 signing key."],
-    ["prov_zomato", "zomato", "Zomato (Official Partner)", "official_partner_placeholder", "partner_approval_required", 0, 40, 95.0, 10, 32, 8.5, 10, 1, "/api/delivery/webhooks/zomato", "Official approved partner integration only. Returns PARTNER_APPROVAL_REQUIRED in production until approved Zomato credentials are installed."],
-    ["prov_swiggy", "swiggy", "Swiggy (Enterprise Partner)", "official_partner_placeholder", "partner_approval_required", 0, 45, 95.2, 10, 34, 8.5, 10, 1, "/api/delivery/webhooks/swiggy", "Official enterprise partner integration only. Returns PARTNER_APPROVAL_REQUIRED in production until approved Swiggy credentials are installed."],
-  ];
-
-  const insertProv = db.prepare(`
-    INSERT INTO delivery_providers (
-      id, code, display_name, integration_type, approval_status, is_enabled, priority,
-      reliability_score, avg_pickup_mins, base_fee, per_km_fee, max_radius_km,
-      supports_live_tracking, webhook_endpoint_path, docs_setup_notes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  const insertPricing = db.prepare(`
-    INSERT INTO delivery_pricing (id, provider_id, zone_name, base_fee, per_km_fee, surge_multiplier, free_delivery_threshold, delivery_commission_percent)
-    VALUES (?, ?, 'Hyderabad Metro', ?, ?, 1.0, 499, 5.0)
-  `);
-  for (const p of providers) {
-    insertProv.run(...p);
-    insertPricing.run(`prc_${p[1]}`, p[0], p[9], p[10]);
-  }
+  // Multi-Platform Delivery Providers (already seeded above via INSERT OR IGNORE)
 
   // Sample completed order + verified review + active order with live delivery tracking
   const order1Id = "ord_sample_delivered_01";

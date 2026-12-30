@@ -14,6 +14,7 @@ import {
   LifeBuoy,
   Send,
   AlertTriangle,
+  BarChart3,
 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
 import type { DeliveryProviderCode } from "@/lib/types";
@@ -165,12 +166,56 @@ interface AdminOverview {
     processing_status: string;
     received_at: string;
   }>;
+  analytics?: {
+    checkoutFunnel: {
+      totalSessions: number;
+      completedSessions: number;
+      awaitingPaymentSessions: number;
+      failedSessions: number;
+      conversionRatePercent: number;
+    };
+    topChefs: Array<{
+      id: string;
+      kitchen_name: string;
+      locality: string;
+      rating_avg: number;
+      order_count: number;
+      gmv: number;
+      commission_generated: number;
+    }>;
+    topDishes: Array<{
+      id: string;
+      name: string;
+      cuisine: string;
+      price: number;
+      order_count: number;
+      daily_stock: number;
+      kitchen_name: string;
+    }>;
+    pendingCheckoutSessions: Array<{
+      id: string;
+      provider_order_id: string;
+      payment_method: string;
+      status: string;
+      customer_name: string;
+      kitchen_name: string;
+      pricing_snapshot: { totalAmount?: number };
+      created_at: string;
+    }>;
+    reconciliationLogs: Array<{
+      id: string;
+      provider_order_id: string;
+      action: string;
+      outcome: string;
+      created_at: string;
+    }>;
+  };
 }
 
 export default function AdminDashboardPage() {
   const { user, setAuthModalOpen, showToast } = useApp();
   const [data, setData] = useState<AdminOverview | null>(null);
-  const [tab, setTab] = useState<"delivery" | "verify" | "orders" | "commission" | "users" | "tickets">("delivery");
+  const [tab, setTab] = useState<"delivery" | "analytics" | "verify" | "orders" | "commission" | "users" | "tickets">("delivery");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
 
@@ -326,6 +371,7 @@ export default function AdminDashboardPage() {
         {(
           [
             ["delivery", "Multi-Platform Delivery Hub", Truck],
+            ["analytics", "Analytics & Reconciliation", BarChart3],
             ["verify", `Verifications (${kpis.pendingChefVerifications + kpis.pendingRiderVerifications})`, ShieldCheck],
             ["orders", `Orders & Refunds (${data.orders.length})`, RefreshCw],
             ["commission", "Commission & Coupons", Settings],
@@ -641,6 +687,129 @@ export default function AdminDashboardPage() {
               )}
             </div>
           </section>
+        </div>
+      )}
+
+      {/* TAB 1.5: PHASE 5 ANALYTICS & PHASE 2 PAYMENT RECONCILIATION */}
+      {tab === "analytics" && data.analytics && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="p-4 rounded-2xl fnm-surface">
+              <div className="text-xs fnm-text-muted">Checkout Conversion</div>
+              <div className="text-2xl font-extrabold text-green-600 mt-1">
+                {data.analytics.checkoutFunnel.conversionRatePercent}%
+              </div>
+              <div className="text-[11px] fnm-text-muted">
+                {data.analytics.checkoutFunnel.completedSessions} / {data.analytics.checkoutFunnel.totalSessions} sessions converted
+              </div>
+            </div>
+            <div className="p-4 rounded-2xl fnm-surface">
+              <div className="text-xs fnm-text-muted">Awaiting Payment</div>
+              <div className="text-2xl font-extrabold text-amber-600 mt-1">
+                {data.analytics.checkoutFunnel.awaitingPaymentSessions}
+              </div>
+              <div className="text-[11px] fnm-text-muted">No unpaid orders created</div>
+            </div>
+            <div className="p-4 rounded-2xl fnm-surface">
+              <div className="text-xs fnm-text-muted">Failed / Abandoned</div>
+              <div className="text-2xl font-extrabold text-red-600 mt-1">
+                {data.analytics.checkoutFunnel.failedSessions}
+              </div>
+              <div className="text-[11px] fnm-text-muted">Carts safely preserved</div>
+            </div>
+            <div className="p-4 rounded-2xl fnm-surface">
+              <div className="text-xs fnm-text-muted">Reconciliation Runs</div>
+              <div className="text-2xl font-extrabold text-orange-600 mt-1">
+                {data.analytics.reconciliationLogs.length}
+              </div>
+              <div className="text-[11px] fnm-text-muted">Webhook + Admin audits</div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Top Home Chefs GMV & Commission Chart */}
+            <div className="p-6 rounded-3xl fnm-surface space-y-4">
+              <h2 className="text-base font-extrabold">Revenue &amp; Commission by Home Kitchen</h2>
+              <div className="space-y-3">
+                {data.analytics.topChefs.map((chef) => {
+                  const maxGmv = Math.max(...data.analytics!.topChefs.map((c) => Number(c.gmv || 0)), 1);
+                  const pct = Math.max(8, Math.round((Number(chef.gmv || 0) / maxGmv) * 100));
+                  return (
+                    <div key={chef.id} className="space-y-1 text-xs">
+                      <div className="flex justify-between font-bold">
+                        <span>{chef.kitchen_name} ({chef.order_count} orders)</span>
+                        <span>₹{Number(chef.gmv).toFixed(0)} · Comm ₹{Number(chef.commission_generated).toFixed(0)}</span>
+                      </div>
+                      <div className="h-2.5 rounded-full bg-[var(--bg-surface-soft)] overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-orange-600 to-amber-500"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Top Homemade Dishes Leaderboard */}
+            <div className="p-6 rounded-3xl fnm-surface space-y-4">
+              <h2 className="text-base font-extrabold">Top Ordered Homemade Dishes</h2>
+              <div className="space-y-2.5 text-xs">
+                {data.analytics.topDishes.map((d, idx) => (
+                  <div key={d.id} className="p-3 rounded-xl bg-[var(--bg-surface-soft)] flex items-center justify-between">
+                    <div>
+                      <div className="font-bold">#{idx + 1} · {d.name}</div>
+                      <div className="text-[11px] fnm-text-muted">{d.kitchen_name} · ₹{d.price} · Stock left: {d.daily_stock}</div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-green-600/15 text-green-700 dark:text-green-400 font-extrabold">
+                      {d.order_count} orders
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Pending Pre-Payment Sessions & Reconciliation Console */}
+          <div className="p-6 rounded-3xl fnm-surface space-y-3">
+            <h2 className="text-base font-extrabold">Pending Pre-Payment Sessions &amp; Payment Reconciliation</h2>
+            {data.analytics.pendingCheckoutSessions.length === 0 ? (
+              <p className="text-xs fnm-text-muted">All checkout sessions are reconciled — zero orphaned payments.</p>
+            ) : (
+              <div className="space-y-2 text-xs">
+                {data.analytics.pendingCheckoutSessions.map((sess) => (
+                  <div key={sess.id} className="p-3.5 rounded-2xl bg-[var(--bg-surface-soft)] flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="font-bold">
+                        {sess.provider_order_id} · {sess.customer_name} → {sess.kitchen_name}
+                      </div>
+                      <div className="fnm-text-muted">
+                        Status: <strong className="uppercase">{sess.status}</strong> · Amount: ₹{sess.pricing_snapshot?.totalAmount ?? 0}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={async () => {
+                        const res = await fetch("/api/payments/reconcile", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ checkoutSessionId: sess.id }),
+                        });
+                        const d = await res.json();
+                        showToast(d.message || "Reconciliation complete.", "info");
+                        await loadOverview();
+                      }}
+                      className="px-3.5 py-1.5 rounded-xl bg-orange-600 text-white font-bold cursor-pointer"
+                    >
+                      Reconcile Gateway
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

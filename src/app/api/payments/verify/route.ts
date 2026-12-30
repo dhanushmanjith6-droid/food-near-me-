@@ -4,12 +4,12 @@ import { getCurrentUser } from "@/lib/auth";
 import {
   generateTestModePaymentSignature,
   isRazorpayLiveConfigured,
-  verifyRazorpayPaymentOnServer,
 } from "@/lib/payments";
-import { getDb } from "@/lib/db";
+import { verifyAndFinalizeCheckoutSession } from "@/lib/checkout";
+import { isProductionRuntimeEnv } from "@/lib/env";
 
 const verifySchema = z.object({
-  orderId: z.string().min(3),
+  checkoutSessionId: z.string().min(3),
   razorpayOrderId: z.string().min(3),
   razorpayPaymentId: z.string().min(3),
   razorpaySignature: z.string().optional(),
@@ -27,28 +27,23 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid payment verification payload." }, { status: 400 });
     }
 
-    const db = getDb();
-    const order = db
-      .prepare("SELECT customer_id FROM orders WHERE id = ?")
-      .get(parsed.data.orderId) as { customer_id: string } | undefined;
-
-    if (!order || (order.customer_id !== user.id && user.role !== "admin")) {
-      return NextResponse.json({ error: "Order access denied." }, { status: 403 });
-    }
-
     let signature = parsed.data.razorpaySignature || "";
-    // Only in explicit local test_mode (when real Razorpay keys are absent) allow
-    // the built-in Razorpay Test Checkout modal to sign with the sandbox secret so
-    // server-side cryptographic verification runs identically to live mode.
-    if (parsed.data.useTestModeCheckout && !isRazorpayLiveConfigured()) {
+    // Strictly block test-mode client signature helper in production or when live keys exist
+    if (
+      parsed.data.useTestModeCheckout &&
+      !isRazorpayLiveConfigured() &&
+      !isProductionRuntimeEnv()
+    ) {
       signature = generateTestModePaymentSignature(
         parsed.data.razorpayOrderId,
         parsed.data.razorpayPaymentId
       );
     }
 
-    const result = verifyRazorpayPaymentOnServer({
-      orderId: parsed.data.orderId,
+    const result = await verifyAndFinalizeCheckoutSession({
+      checkoutSessionId: parsed.data.checkoutSessionId,
+      customerId: user.id,
+      isAdmin: user.role === "admin",
       razorpayOrderId: parsed.data.razorpayOrderId,
       razorpayPaymentId: parsed.data.razorpayPaymentId,
       razorpaySignature: signature,
@@ -63,8 +58,11 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       verified: true,
+      orderId: result.orderId,
+      orderNumber: result.orderNumber,
+      alreadyConverted: result.alreadyConverted,
       mode: isRazorpayLiveConfigured() ? "live" : "test_mode",
-      message: "Payment cryptographically verified on server.",
+      message: "Payment cryptographically verified and order atomically confirmed.",
     });
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });

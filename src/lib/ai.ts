@@ -348,3 +348,160 @@ export async function answerSupportChat(params: {
     disclaimer: lang === "te" ? AI_SAFETY_DISCLAIMER_TE : AI_SAFETY_DISCLAIMER,
   };
 }
+
+/**
+ * PHASE 5 — Personalized Recommendations grounded in real customer profile,
+ * favourites, and past order history (plus optional Gemini rationale).
+ */
+export async function getPersonalizedRecommendations(params: {
+  userId?: string | null;
+  language?: Language;
+}): Promise<{
+  mode: "gemini_live" | "personalized_affinity";
+  headline: string;
+  signalsUsed: string[];
+  dishes: Array<CatalogDish & { matchReason: string; affinityScore: number }>;
+  disclaimer: string;
+}> {
+  const catalog = getAvailableCatalog();
+  const lang = params.language || "en";
+  const db = getDb();
+  const signalsUsed: string[] = [];
+
+  let dietaryPref = "all";
+  let spicePref = "medium";
+  let favCuisines: string[] = [];
+  const favDishIds = new Set<string>();
+  const favChefIds = new Set<string>();
+  const orderedDishCounts = new Map<string, number>();
+  const orderedCuisines = new Map<string, number>();
+
+  if (params.userId) {
+    const profile = db
+      .prepare("SELECT dietary_preference, spice_preference, favourite_cuisines FROM customer_profiles WHERE user_id = ?")
+      .get(params.userId) as
+      | { dietary_preference: string; spice_preference: string; favourite_cuisines: string }
+      | undefined;
+
+    if (profile) {
+      dietaryPref = profile.dietary_preference || "all";
+      spicePref = profile.spice_preference || "medium";
+      try {
+        favCuisines = JSON.parse(profile.favourite_cuisines || "[]");
+      } catch {
+        favCuisines = [];
+      }
+      signalsUsed.push(`Dietary: ${dietaryPref}`, `Spice: ${spicePref}`);
+    }
+
+    const favs = db
+      .prepare("SELECT target_type, target_id FROM favourites WHERE user_id = ?")
+      .all(params.userId) as Array<{ target_type: string; target_id: string }>;
+    for (const f of favs) {
+      if (f.target_type === "dish") favDishIds.add(f.target_id);
+      if (f.target_type === "chef") favChefIds.add(f.target_id);
+    }
+    if (favs.length > 0) signalsUsed.push(`${favs.length} saved favourite(s)`);
+
+    const pastItems = db
+      .prepare(
+        `SELECT oi.food_item_id, fi.cuisine, SUM(oi.quantity) as qty
+         FROM order_items oi
+         JOIN orders o ON o.id = oi.order_id
+         JOIN food_items fi ON fi.id = oi.food_item_id
+         WHERE o.customer_id = ? AND o.status != 'cancelled'
+         GROUP BY oi.food_item_id, fi.cuisine`
+      )
+      .all(params.userId) as Array<{ food_item_id: string; cuisine: string; qty: number }>;
+
+    for (const p of pastItems) {
+      orderedDishCounts.set(p.food_item_id, Number(p.qty));
+      orderedCuisines.set(p.cuisine, (orderedCuisines.get(p.cuisine) || 0) + Number(p.qty));
+    }
+    if (pastItems.length > 0) signalsUsed.push(`${pastItems.length} past ordered dish pattern(s)`);
+  }
+
+  const ranked = catalog
+    .filter((d) => {
+      if (dietaryPref === "veg") return d.dietary_type === "veg" || d.dietary_type === "jain";
+      if (dietaryPref === "jain") return d.dietary_type === "jain";
+      if (dietaryPref === "eggetarian") return d.dietary_type !== "non_veg";
+      return true;
+    })
+    .map((d) => {
+      let score = d.rating_avg * 12;
+      const reasons: string[] = [];
+
+      if (favDishIds.has(d.id)) {
+        score += 35;
+        reasons.push("In your favourites");
+      }
+      if ((orderedDishCounts.get(d.id) || 0) > 0) {
+        score += 24;
+        reasons.push("Previously loved");
+      }
+      if ((orderedCuisines.get(d.cuisine) || 0) > 0) {
+        score += 18;
+        reasons.push(`Matches your ${d.cuisine} taste`);
+      }
+      if (favCuisines.some((c) => d.cuisine.toLowerCase().includes(c.toLowerCase()))) {
+        score += 14;
+        if (!reasons.length) reasons.push(`Top ${d.cuisine} home pick`);
+      }
+      if (d.spice_level === spicePref) {
+        score += 10;
+      }
+      if (reasons.length === 0) {
+        reasons.push(`Rated ${d.rating_avg.toFixed(1)}★ near you`);
+      }
+
+      return {
+        ...d,
+        affinityScore: Math.round(score),
+        matchReason: reasons[0],
+      };
+    })
+    .sort((a, b) => b.affinityScore - a.affinityScore)
+    .slice(0, 4);
+
+  let mode: "gemini_live" | "personalized_affinity" = "personalized_affinity";
+  let headline =
+    params.userId && signalsUsed.length > 0
+      ? lang === "te"
+        ? "మీ గత ఆర్డర్లు మరియు రుచి ప్రాధాన్యతల ఆధారంగా ప్రత్యేకంగా ఎంపిక చేసినవి"
+        : "Picked for your palate from your past orders, favourites & spice preference"
+      : lang === "te"
+      ? "మీ ప్రాంతంలో అత్యధిక రేటింగ్ పొందిన ఇంటి వంటకాలు"
+      : "Top-rated homemade dishes loved by neighbours around you";
+
+  const ai = getGeminiClient();
+  if (ai && ranked.length > 0 && params.userId) {
+    try {
+      const resp = await ai.interactions.create({
+        model: "gemini-helium",
+        system_instruction:
+          "Write a single short, appetizing 12-word headline summarizing why these homemade Indian dishes match the user's preferences. Never make medical or nutritional claims.",
+        input: JSON.stringify({
+          language: lang,
+          signalsUsed,
+          topDishes: ranked.map((r) => `${r.name} (${r.cuisine})`),
+        }),
+      });
+      if (resp.output_text) {
+        headline = resp.output_text.trim();
+        mode = "gemini_live";
+      }
+    } catch {
+      // keep affinity headline
+    }
+  }
+
+  return {
+    mode,
+    headline,
+    signalsUsed,
+    dishes: ranked,
+    disclaimer: lang === "te" ? AI_SAFETY_DISCLAIMER_TE : AI_SAFETY_DISCLAIMER,
+  };
+}
+

@@ -15,6 +15,7 @@ import {
   CheckCircle2,
   ShieldCheck,
   Sparkles,
+  RefreshCw,
 } from "lucide-react";
 import { useApp } from "./AppProvider";
 import { HYDERABAD_LOCALITIES } from "@/lib/delivery/geo";
@@ -65,7 +66,6 @@ export function CartCheckoutModal() {
   const [selectedAddressId, setSelectedAddressId] = useState<string>("");
   const [showAddAddress, setShowAddAddress] = useState(false);
 
-  // Add address fields
   const [addrLabel, setAddrLabel] = useState<"Home" | "Work" | "Other">("Home");
   const [addrName, setAddrName] = useState("");
   const [addrPhone, setAddrPhone] = useState("");
@@ -73,21 +73,21 @@ export function CartCheckoutModal() {
   const [addrLocality, setAddrLocality] = useState("Madhapur, Hyderabad");
   const [addrPincode, setAddrPincode] = useState("500081");
 
-  // Checkout options
   const [couponInput, setCouponInput] = useState("");
   const [scheduledFor, setScheduledFor] = useState("");
   const [specialNotes, setSpecialNotes] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"razorpay" | "cod">("razorpay");
 
-  // Multi-provider delivery quotes
+  // Stable client idempotency key per checkout attempt to prevent double orders on retries
+  const [idempotencyKey, setIdempotencyKey] = useState<string>("");
+
   const [quotes, setQuotes] = useState<QuoteOption[]>([]);
   const [selectedProvider, setSelectedProvider] = useState<DeliveryProviderCode | undefined>(undefined);
   const [loadingQuotes, setLoadingQuotes] = useState(false);
 
-  // Razorpay Test Mode Checkout step
-  const [pendingRazorpay, setPendingRazorpay] = useState<{
-    orderId: string;
-    orderNumber: string;
+  // Pre-payment Razorpay checkout session (order is NOT created until verified!)
+  const [pendingSession, setPendingSession] = useState<{
+    checkoutSessionId: string;
     providerOrderId: string;
     amountInr: number;
     mode: "test_mode" | "live";
@@ -99,6 +99,7 @@ export function CartCheckoutModal() {
     if (!dialog) return;
     if (cartModalOpen && !dialog.open) {
       dialog.showModal();
+      setIdempotencyKey(`chk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
       if (user) loadAddresses();
     } else if (!cartModalOpen && dialog.open) {
       dialog.close();
@@ -116,7 +117,6 @@ export function CartCheckoutModal() {
     }
   };
 
-  // Fetch live multi-provider delivery quotes whenever chef + selected address changes
   useEffect(() => {
     if (!cartModalOpen || !cart.chefId || !selectedAddressId || cart.items.length === 0) return;
     let active = true;
@@ -145,7 +145,7 @@ export function CartCheckoutModal() {
   }, [cartModalOpen, cart.chefId, selectedAddressId, cart.pricing.foodSubtotal, cart.items.length]);
 
   const handleClose = () => {
-    setPendingRazorpay(null);
+    setPendingSession(null);
     setCartModalOpen(false);
   };
 
@@ -186,17 +186,18 @@ export function CartCheckoutModal() {
     quotes.find((q) => q.recommended);
 
   const liveDeliveryFee = activeQuote?.quotedFee ?? cart.pricing.deliveryFee;
-  const liveTotal = Math.round(
-    (cart.pricing.foodSubtotal +
-      cart.pricing.packagingFee +
-      liveDeliveryFee +
-      cart.pricing.platformFee +
-      cart.pricing.taxAmount -
-      cart.pricing.discountAmount) *
-      100
-  ) / 100;
+  const liveTotal =
+    Math.round(
+      (cart.pricing.foodSubtotal +
+        cart.pricing.packagingFee +
+        liveDeliveryFee +
+        cart.pricing.platformFee +
+        cart.pricing.taxAmount -
+        cart.pricing.discountAmount) *
+        100
+    ) / 100;
 
-  const handlePlaceOrder = async () => {
+  const handleInitiateCheckout = async () => {
     if (!user) {
       handleClose();
       setAuthModalOpen(true);
@@ -212,7 +213,10 @@ export function CartCheckoutModal() {
     try {
       const res = await fetch("/api/orders", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": idempotencyKey || `chk_${Date.now()}`,
+        },
         body: JSON.stringify({
           addressId: selectedAddressId,
           paymentMethod,
@@ -224,58 +228,78 @@ export function CartCheckoutModal() {
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast(data.error || "Order placement failed.", "error");
+        showToast(data.error || "Checkout initiation failed.", "error");
         return;
       }
 
-      if (paymentMethod === "cod") {
+      if (!data.requiresOnlinePayment && data.orderId) {
         await refreshCart();
-        showToast(`Order ${data.orderNumber} placed (Cash on Delivery)!`, "success");
+        showToast(`Order ${data.orderNumber} confirmed (Cash on Delivery)!`, "success");
         handleClose();
         router.push(`/orders/${data.orderId}`);
         return;
       }
 
-      // Show explicit Razorpay Payment Verification Step (Test Mode or Live)
-      setPendingRazorpay({
-        orderId: data.orderId,
-        orderNumber: data.orderNumber,
+      // Razorpay: Cart stays preserved & NO order exists until server verifies payment!
+      setPendingSession({
+        checkoutSessionId: data.checkoutSessionId,
         providerOrderId: data.payment.providerOrderId,
         amountInr: data.pricing.totalAmount,
         mode: data.payment.mode,
       });
-      await refreshCart();
     } finally {
       setBusy(false);
     }
   };
 
-  const handleCompleteRazorpayPayment = async (simulateFailure = false) => {
-    if (!pendingRazorpay) return;
+  const handleVerifyRazorpayPayment = async (simulateFailure = false) => {
+    if (!pendingSession) return;
     setBusy(true);
     try {
-      const fakePayId = `pay_test_${Date.now().toString(36)}`;
+      const gatewayPayId = `pay_test_${Date.now().toString(36)}`;
       const res = await fetch("/api/payments/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          orderId: pendingRazorpay.orderId,
-          razorpayOrderId: pendingRazorpay.providerOrderId,
-          razorpayPaymentId: fakePayId,
+          checkoutSessionId: pendingSession.checkoutSessionId,
+          razorpayOrderId: pendingSession.providerOrderId,
+          razorpayPaymentId: gatewayPayId,
           razorpaySignature: simulateFailure ? "tampered_invalid_signature" : undefined,
           useTestModeCheckout: !simulateFailure,
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.verified) {
-        showToast(data.error || "Server rejected invalid payment signature.", "error");
+        showToast(data.error || "Signature rejected — order NOT created and cart preserved.", "error");
         return;
       }
 
-      showToast(`Payment verified on server! Order ${pendingRazorpay.orderNumber} confirmed.`, "success");
-      const targetOrderId = pendingRazorpay.orderId;
+      await refreshCart();
+      showToast(`Payment verified & Order ${data.orderNumber} atomically confirmed!`, "success");
+      const confirmedOrderId = data.orderId;
       handleClose();
-      router.push(`/orders/${targetOrderId}`);
+      router.push(`/orders/${confirmedOrderId}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReconcileSession = async () => {
+    if (!pendingSession) return;
+    setBusy(true);
+    try {
+      const res = await fetch("/api/payments/reconcile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ checkoutSessionId: pendingSession.checkoutSessionId }),
+      });
+      const data = await res.json();
+      showToast(data.message || "Checked payment status.", data.orderId ? "success" : "info");
+      if (data.orderId) {
+        await refreshCart();
+        handleClose();
+        router.push(`/orders/${data.orderId}`);
+      }
     } finally {
       setBusy(false);
     }
@@ -295,39 +319,44 @@ export function CartCheckoutModal() {
       className="fnm-dialog fnm-dialog-lg"
     >
       <div className="p-6 max-h-[88dvh] overflow-y-auto">
-        <div className="flex items-start justify-between gap-4 mb-5 pb-3 border-b border-[var(--border-subtle)]">
+        <div className="flex items-start justify-between gap-4 mb-4 pb-3 border-b border-[var(--border-subtle)]">
           <div>
             <h1 id="cart-dialog-title" className="text-xl font-extrabold">
-              {pendingRazorpay ? "Razorpay Secure Payment Checkout" : "Your FoodNearMe Cart & Checkout"}
+              {pendingSession ? "Step 2: Razorpay Payment Verification" : "FoodNearMe Checkout"}
             </h1>
-            {cart.chefName && !pendingRazorpay && (
-              <p className="text-xs fnm-text-muted mt-0.5">
-                Freshly cooked by <strong className="text-orange-600">{cart.chefName}</strong>
-              </p>
-            )}
+            <div className="flex items-center gap-2 mt-1 text-[11px] font-bold">
+              <span className={!pendingSession ? "text-orange-600" : "text-green-600"}>
+                1. Basket &amp; Delivery
+              </span>
+              <span className="fnm-text-muted">→</span>
+              <span className={pendingSession ? "text-orange-600" : "fnm-text-muted"}>
+                2. Verified Payment
+              </span>
+              <span className="fnm-text-muted">→</span>
+              <span className="fnm-text-muted">3. Atomic Order Confirm</span>
+            </div>
           </div>
           <button type="button" onClick={handleClose} aria-label="Close cart" className="p-1.5 rounded-lg hover:bg-[var(--bg-surface-soft)] cursor-pointer">
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* RAZORPAY PAYMENT STEP */}
-        {pendingRazorpay ? (
+        {/* PRE-PAYMENT VERIFICATION STEP */}
+        {pendingSession ? (
           <div className="space-y-4">
-            <div className="p-4 rounded-2xl bg-gradient-to-br from-zinc-900 to-zinc-800 text-white space-y-2">
+            <div className="p-5 rounded-2xl bg-gradient-to-br from-zinc-900 to-zinc-800 text-white space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs uppercase tracking-wider text-orange-400 font-bold">
-                  Razorpay {pendingRazorpay.mode === "test_mode" ? "Test Mode Sandbox" : "Live Gateway"}
+                  Razorpay {pendingSession.mode === "test_mode" ? "Sandbox Checkout" : "Live Gateway"} · Pre-Order Session
                 </span>
                 <ShieldCheck className="h-5 w-5 text-green-400" />
               </div>
-              <div className="text-2xl font-extrabold">₹{pendingRazorpay.amountInr.toFixed(2)}</div>
+              <div className="text-3xl font-extrabold">₹{pendingSession.amountInr.toFixed(2)}</div>
               <div className="text-xs text-zinc-300">
-                Order: <strong>{pendingRazorpay.orderNumber}</strong> · Gateway Ref:{" "}
-                <code className="text-amber-300">{pendingRazorpay.providerOrderId}</code>
+                Gateway Order: <code className="text-amber-300">{pendingSession.providerOrderId}</code>
               </div>
               <p className="text-[11px] text-zinc-400 pt-1">
-                Server-side HMAC-SHA256 verification enforces genuine payment confirmation. Never charges twice if delivery retries occur.
+                Transactional Protection: Your order is committed and your cart is cleared ONLY after server-side HMAC-SHA256 verification confirms payment. Retry-safe via Idempotency-Key.
               </p>
             </div>
 
@@ -335,19 +364,37 @@ export function CartCheckoutModal() {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => handleCompleteRazorpayPayment(false)}
+                onClick={() => handleVerifyRazorpayPayment(false)}
                 className="py-3 px-4 rounded-xl bg-green-600 hover:bg-green-700 text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
               >
                 <CheckCircle2 className="h-4 w-4" />
-                {busy ? "Verifying HMAC Signature..." : "Authorize & Verify Test Payment"}
+                {busy ? "Verifying & Committing Order..." : "Complete & Verify Payment"}
               </button>
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => handleCompleteRazorpayPayment(true)}
+                onClick={() => handleVerifyRazorpayPayment(true)}
                 className="py-3 px-4 rounded-xl border border-red-500/50 text-red-600 dark:text-red-400 font-bold text-xs cursor-pointer hover:bg-red-600/10"
               >
-                Test Invalid Signature Rejection
+                Test Failed Signature (Keeps Cart Safe)
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between pt-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setPendingSession(null)}
+                className="fnm-text-muted hover:underline cursor-pointer"
+              >
+                ← Back to Cart (Order not created yet)
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleReconcileSession}
+                className="text-orange-600 font-bold flex items-center gap-1 hover:underline cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Already Paid? Reconcile Status
               </button>
             </div>
           </div>
@@ -367,9 +414,7 @@ export function CartCheckoutModal() {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* LEFT: Cart items, address, scheduling, multi-provider quotes */}
             <div className="lg:col-span-7 space-y-5">
-              {/* Items */}
               <div className="space-y-2.5">
                 {cart.items.map((item) => (
                   <div key={item.id} className="p-3 rounded-xl fnm-surface flex items-center gap-3">
@@ -401,7 +446,6 @@ export function CartCheckoutModal() {
                 ))}
               </div>
 
-              {/* Delivery Address */}
               <div className="p-4 rounded-2xl fnm-surface-soft space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5">
@@ -474,7 +518,6 @@ export function CartCheckoutModal() {
                 )}
               </div>
 
-              {/* Multi-Provider Smart Delivery Quotes */}
               <div className="p-4 rounded-2xl fnm-surface-soft space-y-2.5">
                 <div className="flex items-center justify-between">
                   <h2 className="text-xs font-extrabold uppercase tracking-wider flex items-center gap-1.5">
@@ -532,7 +575,6 @@ export function CartCheckoutModal() {
                 </div>
               </div>
 
-              {/* Schedule & Notes */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold mb-1 flex items-center gap-1">
@@ -557,9 +599,7 @@ export function CartCheckoutModal() {
               </div>
             </div>
 
-            {/* RIGHT: Coupon, Transparent Pricing Breakdown, Payment Method */}
             <div className="lg:col-span-5 space-y-4">
-              {/* Coupon */}
               <div className="p-3.5 rounded-2xl fnm-surface space-y-2">
                 <label className="block text-xs font-bold flex items-center gap-1">
                   <Tag className="h-3.5 w-3.5 text-orange-600" /> Apply Promo Coupon
@@ -596,7 +636,6 @@ export function CartCheckoutModal() {
                 </div>
               </div>
 
-              {/* Transparent Billing Breakdown */}
               <div className="p-4 rounded-2xl fnm-surface space-y-2 text-xs">
                 <h2 className="font-extrabold text-sm mb-2">Transparent Price Breakdown</h2>
                 <div className="flex justify-between">
@@ -632,11 +671,10 @@ export function CartCheckoutModal() {
                   <span className="text-orange-600">₹{liveTotal.toFixed(2)}</span>
                 </div>
                 <p className="text-[11px] fnm-text-muted pt-1">
-                  Transparent Marketplace Policy: Chef receives ₹{cart.pricing.chefNetEarnings.toFixed(2)} ({100 - cart.pricing.commissionPercent}% of food subtotal; {cart.pricing.commissionPercent}% configurable platform commission). Delivery retries never charge you twice.
+                  Chef receives ₹{cart.pricing.chefNetEarnings.toFixed(2)} ({100 - cart.pricing.commissionPercent}% of food subtotal). Transactional checkout prevents unpaid orders or double charges.
                 </p>
               </div>
 
-              {/* Payment Method */}
               <div className="space-y-2">
                 <span className="block text-xs font-bold">Payment Method</span>
                 <div className="grid grid-cols-2 gap-2">
@@ -668,13 +706,13 @@ export function CartCheckoutModal() {
               <button
                 type="button"
                 disabled={busy}
-                onClick={handlePlaceOrder}
+                onClick={handleInitiateCheckout}
                 className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-orange-600 to-orange-500 hover:from-orange-700 hover:to-orange-600 text-white font-extrabold text-sm shadow-lg shadow-orange-600/25 cursor-pointer disabled:opacity-50"
               >
                 {busy
-                  ? "Creating Order..."
+                  ? "Preparing Secure Session..."
                   : paymentMethod === "razorpay"
-                  ? `Pay ₹${liveTotal.toFixed(2)} via Razorpay`
+                  ? `Continue to Razorpay · ₹${liveTotal.toFixed(2)}`
                   : `Place COD Order · ₹${liveTotal.toFixed(2)}`}
               </button>
             </div>

@@ -1,13 +1,8 @@
 import crypto from "node:crypto";
-
-const SESSION_SECRET =
-  process.env.SESSION_SECRET || "foodnearme-dev-session-secret-change-in-prod-32b";
+import { getRequiredEncryptionSecret, getRequiredSessionSecret } from "./env";
 
 function getEncryptionKey(): Buffer {
-  const raw =
-    process.env.CREDENTIALS_ENCRYPTION_KEY ||
-    "foodnearme-dev-aes-256-gcm-secret-key-change-in-prod";
-  return crypto.createHash("sha256").update(raw).digest();
+  return crypto.createHash("sha256").update(getRequiredEncryptionSecret()).digest();
 }
 
 export function hashPassword(password: string): string {
@@ -26,6 +21,22 @@ export function verifyPassword(password: string, storedHash: string): boolean {
   return crypto.timingSafeEqual(derived, original);
 }
 
+export function hashOtpCode(contact: string, otpCode: string): string {
+  const secret = getRequiredSessionSecret();
+  return crypto
+    .createHmac("sha256", secret)
+    .update(`${contact.trim().toLowerCase()}:${otpCode.trim()}`)
+    .digest("hex");
+}
+
+export function verifyOtpCodeHash(contact: string, otpCode: string, storedHash: string): boolean {
+  const expected = hashOtpCode(contact, otpCode);
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(storedHash, "utf8");
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export interface SignedTokenPayload {
   userId: string;
   role: string;
@@ -33,16 +44,14 @@ export interface SignedTokenPayload {
 }
 
 export function signSessionToken(userId: string, role: string, ttlSeconds = 60 * 60 * 24 * 7): string {
+  const secret = getRequiredSessionSecret();
   const payload: SignedTokenPayload = {
     userId,
     role,
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
-  const sig = crypto
-    .createHmac("sha256", SESSION_SECRET)
-    .update(encoded)
-    .digest("base64url");
+  const sig = crypto.createHmac("sha256", secret).update(encoded).digest("base64url");
   return `${encoded}.${sig}`;
 }
 
@@ -50,10 +59,8 @@ export function verifySessionToken(token: string | undefined | null): SignedToke
   if (!token || !token.includes(".")) return null;
   const [encoded, sig] = token.split(".");
   if (!encoded || !sig) return null;
-  const expectedSig = crypto
-    .createHmac("sha256", SESSION_SECRET)
-    .update(encoded)
-    .digest("base64url");
+  const secret = getRequiredSessionSecret();
+  const expectedSig = crypto.createHmac("sha256", secret).update(encoded).digest("base64url");
   const a = Buffer.from(sig);
   const b = Buffer.from(expectedSig);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
@@ -130,7 +137,6 @@ export function sha256Hex(value: string): string {
   return crypto.createHash("sha256").update(value).digest("hex");
 }
 
-// Lightweight in-memory sliding-window rate limiter for abuse prevention
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 export function checkRateLimit(
