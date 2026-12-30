@@ -1,0 +1,255 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   FoodNearMe Brand Design System
+   Colors: Warm Orange (#EA580C), Fresh Green (#16A34A), Cream White (#FFFBF5), Dark Charcoal (#18181B)
+   Follows Modern Web Guidance for light-dark(), color-scheme override, native <dialog>,
+   :user-invalid validation, and container-query responsive tables.
+   ============================================================================ */
+
+:root {
+  color-scheme: light dark;
+
+  --bg-page: light-dark(#fffbf5, #141210);
+  --bg-surface: light-dark(#ffffff, #1e1b18);
+  --bg-surface-soft: light-dark(#fdf3e7, #27221e);
+  --bg-elevated: light-dark(#ffffff, #26221e);
+  --border-subtle: light-dark(#f1e4d3, #352f29);
+  --border-strong: light-dark(#e2cbb0, #4a4138);
+
+  --text-primary: light-dark(#18181b, #faf6f0);
+  --text-secondary: light-dark(#52525b, #c7bfb5);
+  --text-muted: light-dark(#71717a, #9a9086);
+
+  --brand-orange: light-dark(#ea580c, #fb923c);
+  --brand-orange-strong: light-dark(#c2410c, #f97316);
+  --brand-orange-soft: light-dark(#ffedd5, rgba(234, 88, 12, 0.18));
+  --brand-green: light-dark(#16a34a, #4ade80);
+  --brand-green-soft: light-dark(#dcfce7, rgba(22, 163, 74, 0.18));
+  --brand-charcoal: #18181b;
+  --brand-cream: #fffbf5;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+}
+
+body {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-jakarta), var(--font-telugu), system-ui, -apple-system, sans-serif;
+  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-editorial {
+  font-family: var(--font-fraunces), Georgia, serif;
+}
+
+/* Reusable semantic utility surfaces driven by light-dark() tokens */
+.fnm-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.fnm-surface-soft {
+  background-color: var(--bg-surface-soft);
+  border: 1px solid var(--border-subtle);
+}
+
+.fnm-text-muted {
+  color: var(--text-muted);
+}
+
+.fnm-text-secondary {
+  color: var(--text-secondary);
+}
+
+.fnm-input {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 0.75rem;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.9375rem;
+  width: 100%;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.fnm-input:focus {
+  outline: none;
+  border-color: var(--brand-orange);
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.18);
+}
+
+/* Deferred form validation (:user-invalid / :user-valid) */
+.fnm-input:is(:user-invalid, .user-invalid-fallback) {
+  border-color: #dc2626;
+  background-color: light-dark(#fef2f2, rgba(220, 38, 38, 0.12));
+}
+
+.fnm-input:is(:user-valid, .user-valid-fallback) {
+  border-color: var(--brand-green);
+}
+
+.fnm-error-msg {
+  display: none;
+  color: #dc2626;
+  font-size: 0.8125rem;
+  margin-top: 0.25rem;
+}
+
+.fnm-input:is(:user-invalid, .user-invalid-fallback) + .fnm-error-msg {
+  display: block;
+}
+
+/* Native <dialog> modal scroll containment & styling (Modern Web Guidance) */
+dialog.fnm-dialog {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 1.25rem;
+  padding: 0;
+  margin: auto;
+  max-width: min(94vw, 640px);
+  max-height: 90dvh;
+  width: 100%;
+  box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.35);
+}
+
+dialog.fnm-dialog.fnm-dialog-lg {
+  max-width: min(95vw, 860px);
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgba(15, 12, 10, 0.62);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Responsive Data Tables with Container Queries & Sticky Headers */
+.fnm-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: min(560px, 75vh);
+  container-type: inline-size;
+  border: 1px solid var(--border-subtle);
+  border-radius: 1rem;
+  background-color: var(--bg-surface);
+}
+
+.fnm-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 0.875rem;
+}
+
+.fnm-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  background-color: var(--bg-surface-soft);
+}
+
+.fnm-table th {
+  text-align: left;
+  font-weight: 600;
+  padding: 0.75rem 1rem;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.fnm-table td {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
+}
+
+.fnm-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+@container (width < 580px) {
+  .fnm-table,
+  .fnm-table thead,
+  .fnm-table tbody,
+  .fnm-table tr,
+  .fnm-table th,
+  .fnm-table td {
+    display: block;
+  }
+
+  .fnm-table thead {
+    display: none;
+  }
+
+  .fnm-table tr {
+    margin: 0.75rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 0.75rem;
+    padding: 0.5rem;
+    background-color: var(--bg-surface);
+  }
+
+  .fnm-table td {
+    border-bottom: 1px dashed var(--border-subtle);
+    padding: 0.45rem 0.5rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .fnm-table td::before {
+    content: attr(data-label);
+    font-weight: 600;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    flex-shrink: 0;
+  }
+}
+
+/* Smooth subtle animations */
+@keyframes fnmFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.fnm-animate-in {
+  animation: fnmFadeUp 0.35s ease-out both;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
