@@ -3,11 +3,12 @@
 import React, { useMemo, useRef } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { ContactShadows, Environment, Float, Lightformer, Sparkles } from "@react-three/drei";
+import { ContactShadows, Float, Sparkles } from "@react-three/drei";
 
 interface HeroPlatterCanvasProps {
   scrollProgressRef: React.MutableRefObject<number>;
   paused: boolean;
+  active?: boolean;
 }
 
 /** Procedural brass thali rim profile via LatheGeometry */
@@ -32,10 +33,11 @@ function BrassThaliBase() {
       {/* Burnished Antique Brass Thali */}
       <mesh geometry={thaliGeo} castShadow receiveShadow>
         <meshStandardMaterial
-          color="#d49b42"
-          metalness={0.86}
-          roughness={0.22}
-          envMapIntensity={1.35}
+          color="#e5ae49"
+          emissive="#4a2b08"
+          emissiveIntensity={0.28}
+          metalness={0.46}
+          roughness={0.26}
         />
       </mesh>
       {/* Fresh Banana Leaf Liner */}
@@ -83,7 +85,13 @@ function CurryKatori({
   return (
     <group position={position} scale={scale}>
       <mesh geometry={bowlGeo} castShadow receiveShadow>
-        <meshStandardMaterial color="#c46a34" metalness={0.82} roughness={0.28} />
+        <meshStandardMaterial
+          color="#d9773b"
+          emissive="#3b1908"
+          emissiveIntensity={0.22}
+          metalness={0.44}
+          roughness={0.28}
+        />
       </mesh>
       {/* Curry fill */}
       <mesh position={[0, 0.27, 0]} receiveShadow>
@@ -143,12 +151,24 @@ function CentralBiryaniHandi() {
     <group position={[0, 0.03, 0]}>
       {/* Hammered Copper Handi */}
       <mesh geometry={handiGeo} castShadow receiveShadow>
-        <meshStandardMaterial color="#b95a2b" metalness={0.85} roughness={0.25} envMapIntensity={1.4} />
+        <meshStandardMaterial
+          color="#d16734"
+          emissive="#3d1706"
+          emissiveIntensity={0.24}
+          metalness={0.46}
+          roughness={0.26}
+        />
       </mesh>
       {/* Brass Neck Collar */}
       <mesh position={[0, 0.74, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[0.76, 0.035, 16, 48]} />
-        <meshStandardMaterial color="#e0ad4f" metalness={0.9} roughness={0.18} />
+        <meshStandardMaterial
+          color="#f3c15c"
+          emissive="#543408"
+          emissiveIntensity={0.25}
+          metalness={0.5}
+          roughness={0.22}
+        />
       </mesh>
       {/* Aromatic Basmati Rice Dome */}
       <mesh position={[0, 0.68, 0]} scale={[1, 0.52, 1]} castShadow receiveShadow>
@@ -283,18 +303,39 @@ function FloatingIngredients({ paused }: { paused: boolean }) {
   );
 }
 
-/** Subtle Volumetric Rising Steam Plumes over Hot Handi */
+/** Soft Radial-Gradient Atmospheric Steam Plumes (No Hard Edges) */
 function RisingSteam({ paused }: { paused: boolean }) {
-  const count = 16;
+  const count = 10;
   const groupRef = useRef<THREE.Group>(null);
+
+  const steamTexture = useMemo(() => {
+    if (typeof document === "undefined") return null;
+    const size = 128;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      const grad = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+      grad.addColorStop(0, "rgba(255, 245, 232, 0.52)");
+      grad.addColorStop(0.45, "rgba(255, 235, 210, 0.18)");
+      grad.addColorStop(1, "rgba(255, 235, 210, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+  }, []);
+
   const seeds = useMemo(
     () =>
       Array.from({ length: count }, (_, i) => ({
-        offset: (i / count) * 3.2,
-        xBase: (Math.sin(i * 2.1) * 0.38),
-        zBase: (Math.cos(i * 1.7) * 0.38),
-        speed: 0.24 + (i % 4) * 0.05,
-        size: 0.18 + (i % 3) * 0.08,
+        offset: (i / count) * 2.8,
+        xBase: Math.sin(i * 2.3) * 0.28,
+        zBase: Math.cos(i * 1.9) * 0.28,
+        speed: 0.22 + (i % 3) * 0.05,
+        size: 0.55 + (i % 3) * 0.18,
       })),
     []
   );
@@ -304,26 +345,27 @@ function RisingSteam({ paused }: { paused: boolean }) {
     const t = state.clock.elapsedTime;
     groupRef.current.children.forEach((child, idx) => {
       const s = seeds[idx];
-      const cycle = ((t * s.speed + s.offset) % 2.4) / 2.4; // 0..1
+      const cycle = ((t * s.speed + s.offset) % 2.4) / 2.4;
       child.position.set(
-        s.xBase + Math.sin(t * 0.9 + idx) * 0.14 * cycle,
-        0.95 + cycle * 1.65,
-        s.zBase + Math.cos(t * 0.7 + idx) * 0.12 * cycle
+        s.xBase + Math.sin(t * 0.8 + idx) * 0.16 * cycle,
+        1.05 + cycle * 1.45,
+        s.zBase + Math.cos(t * 0.6 + idx) * 0.14 * cycle
       );
-      const scaleVal = s.size * (0.65 + cycle * 1.9);
-      child.scale.setScalar(scaleVal);
-      const mat = (child as THREE.Mesh).material as THREE.MeshBasicMaterial;
-      mat.opacity = Math.sin(cycle * Math.PI) * 0.11;
+      const scaleVal = s.size * (0.7 + cycle * 1.6);
+      child.scale.set(scaleVal, scaleVal * 1.15, 1);
+      const mat = (child as THREE.Sprite).material as THREE.SpriteMaterial;
+      mat.opacity = Math.sin(cycle * Math.PI) * 0.22;
     });
   });
+
+  if (!steamTexture) return null;
 
   return (
     <group ref={groupRef}>
       {seeds.map((_, i) => (
-        <mesh key={i}>
-          <sphereGeometry args={[1, 10, 10]} />
-          <meshBasicMaterial color="#fff4e6" transparent opacity={0.08} depthWrite={false} />
-        </mesh>
+        <sprite key={i}>
+          <spriteMaterial map={steamTexture} transparent opacity={0.12} depthWrite={false} />
+        </sprite>
       ))}
     </group>
   );
@@ -348,7 +390,7 @@ function InteractivePlatterRig({ scrollProgressRef, paused }: HeroPlatterCanvasP
   });
 
   return (
-    <group ref={rigRef} position={[0, -0.32, 0]} scale={1.06}>
+    <group ref={rigRef} position={[0, -0.18, 0]} scale={1.08}>
       <BrassThaliBase />
       <CentralBiryaniHandi />
 
@@ -365,53 +407,41 @@ function InteractivePlatterRig({ scrollProgressRef, paused }: HeroPlatterCanvasP
   );
 }
 
-export default function HeroPlatterCanvas({ scrollProgressRef, paused }: HeroPlatterCanvasProps) {
+export default function HeroPlatterCanvas({ scrollProgressRef, paused, active = true }: HeroPlatterCanvasProps) {
   return (
     <Canvas
-      shadows
-      dpr={[1, 2]}
-      camera={{ position: [0, 3.1, 6.2], fov: 36 }}
+      frameloop={active ? "always" : "never"}
+      dpr={[1, 1.5]}
+      camera={{ position: [0, 3.25, 6.1], fov: 37 }}
       gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
-      className="w-full h-full"
+      style={{ width: "100%", height: "100%", display: "block" }}
     >
-      {/* Cinematic Warm Saffron & Charcoal Lighting */}
-      <ambientLight intensity={0.42} color="#ffe8cc" />
-      <spotLight
-        position={[4.5, 7.5, 5.2]}
-        angle={0.42}
-        penumbra={0.85}
-        intensity={95}
-        color="#ffab5e"
-        castShadow
-        shadow-mapSize={[1024, 1024]}
-      />
-      <pointLight position={[-4.5, 3.2, -3.5]} intensity={32} color="#f59e0b" />
-      <pointLight position={[2.2, 2.2, -4.2]} intensity={18} color="#ea580c" />
-
-      {/* Local Procedural HDR Studio Reflections (Zero external CDN downloads) */}
-      <Environment resolution={256} frames={1}>
-        <Lightformer intensity={3.2} color="#ffd8a8" position={[0, 6, 4]} scale={[10, 4, 1]} target={[0, 0, 0]} />
-        <Lightformer intensity={2.4} color="#fb923c" position={[-6, 3, -2]} scale={[6, 4, 1]} target={[0, 0, 0]} />
-        <Lightformer intensity={1.8} color="#fde68a" position={[6, 4, 1]} scale={[5, 3, 1]} target={[0, 0, 0]} />
-      </Environment>
+      {/* Rich Multi-Point Warm Saffron, Golden Key & Charcoal Studio Lighting */}
+      <hemisphereLight args={["#ffebd2", "#2d160a", 1.25]} />
+      <ambientLight intensity={0.45} color="#fff1dc" />
+      <directionalLight position={[4.5, 8.0, 5.0]} intensity={2.6} color="#ffdfb3" />
+      <directionalLight position={[-5.0, 4.0, -3.0]} intensity={1.45} color="#fb923c" />
+      <pointLight position={[2.8, 2.8, 3.5]} intensity={18} distance={14} decay={1.5} color="#f59e0b" />
+      <pointLight position={[-3.2, 2.4, -3.2]} intensity={16} distance={14} decay={1.5} color="#ea580c" />
 
       <InteractivePlatterRig scrollProgressRef={scrollProgressRef} paused={paused} />
 
       <Sparkles
-        count={paused ? 0 : 42}
-        scale={[6.5, 3.6, 6.5]}
-        size={2.2}
+        count={paused ? 0 : 32}
+        scale={[6.2, 3.4, 6.2]}
+        size={2.4}
         speed={0.35}
-        opacity={0.55}
+        opacity={0.58}
         color="#fbbf24"
       />
 
       <ContactShadows
+        frames={1}
         position={[0, -1.05, 0]}
-        opacity={0.62}
-        scale={10}
+        opacity={0.58}
+        scale={9.5}
         blur={2.4}
-        far={4.5}
+        far={4.2}
         color="#050403"
       />
     </Canvas>

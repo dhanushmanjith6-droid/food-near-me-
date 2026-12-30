@@ -3,7 +3,7 @@
 import React, { useMemo, useRef } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { ContactShadows, Environment, Float, Lightformer, OrbitControls, Sparkles } from "@react-three/drei";
+import { ContactShadows, Float, OrbitControls, Sparkles } from "@react-three/drei";
 
 export type ShowcaseModelId = "biryani" | "thali" | "dosa" | "sweets";
 
@@ -11,6 +11,7 @@ interface InteractiveDishCanvasProps {
   modelId: ShowcaseModelId;
   accentHex: string;
   paused: boolean;
+  active?: boolean;
 }
 
 function BiryaniCenterpiece() {
@@ -32,11 +33,11 @@ function BiryaniCenterpiece() {
   return (
     <group position={[0, -0.45, 0]}>
       <mesh geometry={handi} castShadow receiveShadow>
-        <meshStandardMaterial color="#b85729" metalness={0.86} roughness={0.22} />
+        <meshStandardMaterial color="#d16734" emissive="#3d1706" emissiveIntensity={0.22} metalness={0.45} roughness={0.26} />
       </mesh>
       <mesh position={[0, 1.02, 0]} rotation={[Math.PI / 2, 0, 0]}>
         <torusGeometry args={[1.04, 0.045, 16, 48]} />
-        <meshStandardMaterial color="#e5b14c" metalness={0.92} roughness={0.16} />
+        <meshStandardMaterial color="#f3c15c" emissive="#4d3008" emissiveIntensity={0.24} metalness={0.5} roughness={0.22} />
       </mesh>
       {/* Layered Saffron Basmati */}
       <mesh position={[0, 0.94, 0]} scale={[1, 0.56, 1]} castShadow>
@@ -84,7 +85,7 @@ function ThaliCenterpiece() {
     <group position={[0, -0.25, 0]}>
       <mesh castShadow receiveShadow>
         <cylinderGeometry args={[2.0, 1.82, 0.12, 64]} />
-        <meshStandardMaterial color="#d9a441" metalness={0.88} roughness={0.2} />
+        <meshStandardMaterial color="#e5ae49" emissive="#4a2b08" emissiveIntensity={0.25} metalness={0.48} roughness={0.24} />
       </mesh>
       <mesh position={[0, 0.07, 0]}>
         <cylinderGeometry args={[1.76, 1.76, 0.03, 56]} />
@@ -167,7 +168,7 @@ function SweetsChaiCenterpiece() {
       {/* Handcrafted Brass Sweets Platter */}
       <mesh castShadow receiveShadow>
         <cylinderGeometry args={[1.9, 1.72, 0.1, 64]} />
-        <meshStandardMaterial color="#d49b42" metalness={0.9} roughness={0.2} />
+        <meshStandardMaterial color="#e5ae49" emissive="#4a2b08" emissiveIntensity={0.25} metalness={0.48} roughness={0.24} />
       </mesh>
       {/* Paper-thin Atreyapuram Pootharekulu Rolls */}
       {[-0.48, 0, 0.48].map((z, i) => (
@@ -222,28 +223,25 @@ function RotatingDishStage({ modelId, paused }: { modelId: ShowcaseModelId; paus
   );
 }
 
-export default function InteractiveDishCanvas({ modelId, accentHex, paused }: InteractiveDishCanvasProps) {
+export default function InteractiveDishCanvas({ modelId, accentHex, paused, active = true }: InteractiveDishCanvasProps) {
   return (
     <Canvas
-      shadows
-      dpr={[1, 2]}
-      camera={{ position: [0, 2.7, 5.4], fov: 38 }}
+      frameloop={active ? "always" : "never"}
+      dpr={[1, 1.5]}
+      camera={{ position: [0, 2.7, 5.2], fov: 38 }}
       gl={{ antialias: true, alpha: true }}
-      className="w-full h-full"
+      style={{ width: "100%", height: "100%", display: "block" }}
     >
+      <hemisphereLight args={["#ffebd2", "#2d160a", 1.2]} />
       <ambientLight intensity={0.45} color="#fff1dc" />
-      <spotLight position={[4, 7, 4]} angle={0.45} penumbra={0.8} intensity={95} color={accentHex} castShadow />
-      <pointLight position={[-4, 3, -3]} intensity={30} color="#fbbf24" />
-
-      <Environment resolution={256} frames={1}>
-        <Lightformer intensity={3} color="#ffedd5" position={[0, 6, 4]} scale={[8, 3, 1]} target={[0, 0, 0]} />
-        <Lightformer intensity={2.2} color={accentHex} position={[-5, 3, -2]} scale={[5, 4, 1]} target={[0, 0, 0]} />
-      </Environment>
+      <directionalLight position={[4, 7.5, 4.5]} intensity={2.5} color="#ffdfb3" />
+      <directionalLight position={[-4.5, 3.5, -3]} intensity={1.35} color={accentHex} />
+      <pointLight position={[0, 3.5, 3.5]} intensity={16} distance={14} decay={1.5} color="#fbbf24" />
 
       <RotatingDishStage modelId={modelId} paused={paused} />
 
-      <Sparkles count={paused ? 0 : 28} scale={[5, 3, 5]} size={2} speed={0.3} opacity={0.45} color={accentHex} />
-      <ContactShadows position={[0, -0.82, 0]} opacity={0.55} scale={8} blur={2.4} far={4} color="#050403" />
+      <Sparkles count={paused ? 0 : 22} scale={[5, 3, 5]} size={2.2} speed={0.3} opacity={0.48} color={accentHex} />
+      <ContactShadows frames={1} position={[0, -0.82, 0]} opacity={0.52} scale={8} blur={2.4} far={4} color="#050403" />
 
       <OrbitControls
         enableZoom={false}

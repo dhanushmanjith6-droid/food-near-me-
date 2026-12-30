@@ -39,6 +39,7 @@ export function Hero3DSection() {
   const sectionRef = useRef<HTMLElement>(null);
   const scrollProgressRef = useRef(0);
   const [paused, setPaused] = useState(false);
+  const [isVisible, setIsVisible] = useState(true);
   const [canRenderWebGL, setCanRenderWebGL] = useState(true);
 
   useEffect(() => {
@@ -49,21 +50,36 @@ export function Hero3DSection() {
     try {
       const c = document.createElement("canvas");
       const ok = Boolean(c.getContext("webgl2") || c.getContext("webgl"));
-      // Use lightweight visual fallback on very narrow low-memory viewports if WebGL unsupported
       setCanRenderWebGL(ok);
     } catch {
       setCanRenderWebGL(false);
     }
 
+    // Pause WebGL render loop automatically when Hero scrolls out of viewport
+    const el = sectionRef.current;
+    let observer: IntersectionObserver | null = null;
+    if (el && typeof IntersectionObserver !== "undefined") {
+      observer = new IntersectionObserver(
+        (entries) => {
+          setIsVisible(entries[0]?.isIntersecting ?? true);
+        },
+        { threshold: 0.02 }
+      );
+      observer.observe(el);
+    }
+
     const onScroll = () => {
-      const el = sectionRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
+      const node = sectionRef.current;
+      if (!node) return;
+      const rect = node.getBoundingClientRect();
       const progress = Math.min(1, Math.max(0, -rect.top / Math.max(rect.height, 1)));
       scrollProgressRef.current = progress;
     };
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      observer?.disconnect();
+    };
   }, []);
 
   const mobileFallbackVisual = (
@@ -171,18 +187,22 @@ export function Hero3DSection() {
         {/* Right Interactive 3D Indian Platter Stage */}
         <div
           data-cursor="TILT 3D"
-          className="lg:col-span-6 relative h-[360px] sm:h-[460px] lg:h-[580px] w-full flex items-center justify-center"
+          className="lg:col-span-6 relative h-[380px] sm:h-[480px] lg:h-[580px] w-full"
         >
           {canRenderWebGL ? (
-            <WebGLErrorBoundary fallback={mobileFallbackVisual}>
-              <HeroPlatterCanvas scrollProgressRef={scrollProgressRef} paused={paused} />
-            </WebGLErrorBoundary>
+            <div className="absolute inset-0 w-full h-full">
+              <WebGLErrorBoundary fallback={mobileFallbackVisual}>
+                <HeroPlatterCanvas scrollProgressRef={scrollProgressRef} paused={paused} active={isVisible} />
+              </WebGLErrorBoundary>
+            </div>
           ) : (
-            mobileFallbackVisual
+            <div className="w-full h-full flex items-center justify-center">
+              {mobileFallbackVisual}
+            </div>
           )}
 
           {/* Subtle Floating HUD Spec Tag */}
-          <div className="hidden sm:flex absolute bottom-4 right-2 px-3.5 py-2 rounded-2xl bg-black/50 border border-white/12 backdrop-blur-md text-[11px] items-center gap-2.5 text-zinc-200">
+          <div className="hidden sm:flex absolute bottom-4 right-2 z-20 px-3.5 py-2 rounded-2xl bg-black/55 border border-white/12 backdrop-blur-md text-[11px] items-center gap-2.5 text-zinc-200">
             <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse" />
             <span>Interactive 3D Brass Thali · Live Lighting</span>
           </div>

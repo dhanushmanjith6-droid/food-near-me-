@@ -156,12 +156,12 @@ export function Navbar() {
   const cartCount = cart.items.reduce((sum, i) => sum + i.quantity, 0);
 
   const navItems = [
-    { href: "/", label: t(lang, "navHome"), icon: null },
-    { href: "/subscriptions", label: t(lang, "mealPlans"), icon: CalendarHeart },
-    { href: "/orders", label: t(lang, "trackOrder"), icon: Package },
-    { href: "/chef", label: t(lang, "becomeChef"), icon: ChefHat },
-    { href: "/delivery", label: t(lang, "deliveryPartner"), icon: Bike },
-    { href: "/admin", label: t(lang, "adminPanel"), icon: ShieldCheck },
+    { href: "/", label: lang === "te" ? "హోమ్" : "Home", icon: null, extraWideOnly: false },
+    { href: "/subscriptions", label: lang === "te" ? "ప్లాన్లు" : "Meal Plans", icon: CalendarHeart, extraWideOnly: false },
+    { href: "/orders", label: lang === "te" ? "ఆర్డర్లు" : "Orders", icon: Package, extraWideOnly: false },
+    { href: "/chef", label: lang === "te" ? "చెఫ్" : "Chefs", icon: ChefHat, extraWideOnly: false },
+    { href: "/delivery", label: lang === "te" ? "డెలివరీ" : "Fleet", icon: Bike, extraWideOnly: true },
+    { href: "/admin", label: lang === "te" ? "అడ్మిన్" : "Admin", icon: ShieldCheck, extraWideOnly: true },
   ];
 
   const isHeroRoute = pathname === "/";
@@ -171,38 +171,40 @@ export function Navbar() {
       <header
         className={`sticky top-0 z-40 border-b backdrop-blur-xl transition-colors ${
           isHeroRoute
-            ? "bg-[#0e0b09]/88 border-white/10 text-[#faf6f0]"
+            ? "bg-[#0e0b09]/92 border-white/10 text-[#faf6f0]"
             : "bg-[var(--bg-surface)]/92 border-[var(--border-subtle)] text-[var(--text-primary)]"
         }`}
       >
-        <div className="max-w-7xl mx-auto px-4 h-[4.5rem] flex items-center justify-between gap-2.5">
-          {/* Brand + Locality */}
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 h-[4.5rem] flex items-center justify-between gap-4">
+          {/* Brand + Compact Locality Pill */}
+          <div className="flex items-center gap-3 shrink-0">
             <Link
               href="/"
               onClick={() => playSound("click")}
-              className="flex items-center gap-2.5 shrink-0 group"
+              className="flex items-center gap-2.5 shrink-0 group whitespace-nowrap"
             >
-              <span className="h-10 w-10 rounded-2xl bg-gradient-to-br from-orange-500 via-orange-600 to-amber-600 text-white font-extrabold text-lg flex items-center justify-center shadow-lg shadow-orange-600/30 group-hover:scale-105 transition-transform">
+              <span className="h-9 w-9 sm:h-10 sm:w-10 rounded-2xl bg-gradient-to-br from-orange-500 via-orange-600 to-amber-600 text-white font-extrabold text-base sm:text-lg flex items-center justify-center shadow-lg shadow-orange-600/30 group-hover:scale-105 transition-transform shrink-0">
                 F
               </span>
               <div className="leading-tight">
-                <div className="font-extrabold text-base tracking-tight flex items-center gap-1.5">
+                <div className="font-extrabold text-base tracking-tight flex items-center gap-1.5 whitespace-nowrap">
                   <span>FoodNearMe</span>
-                  <span className="inline-block h-2 w-2 rounded-full bg-green-500" />
+                  <span className="inline-block h-2 w-2 rounded-full bg-green-500 shrink-0" />
                 </div>
-                <p className={`text-[11px] hidden sm:block ${isHeroRoute ? "text-zinc-400" : "fnm-text-muted"}`}>
+                <p className={`text-[10px] hidden 2xl:block whitespace-nowrap ${isHeroRoute ? "text-zinc-400" : "fnm-text-muted"}`}>
                   {t(lang, "tagline")}
                 </p>
               </div>
             </Link>
 
             <div
-              className={`hidden lg:flex items-center gap-1.5 pl-3 ml-1 border-l ${
-                isHeroRoute ? "border-white/15" : "border-[var(--border-subtle)]"
+              className={`hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border shrink-0 ${
+                isHeroRoute
+                  ? "border-white/15 bg-white/5 text-zinc-200"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface-soft)]"
               }`}
             >
-              <MapPin className="h-4 w-4 text-orange-500 shrink-0" />
+              <MapPin className="h-3.5 w-3.5 text-orange-500 shrink-0" />
               <label htmlFor="header-locality" className="sr-only">
                 {t(lang, "selectLocation")}
               </label>
@@ -210,7 +212,7 @@ export function Navbar() {
                 id="header-locality"
                 value={locality}
                 onChange={(e) => setLocality(e.target.value)}
-                className="bg-transparent text-xs font-semibold cursor-pointer focus:outline-none max-w-[155px] truncate"
+                className="bg-transparent text-xs font-semibold cursor-pointer focus:outline-none w-[124px] sm:w-[138px] truncate"
               >
                 {HYDERABAD_LOCALITIES.map((l) => (
                   <option key={l.name} value={l.name} className="bg-zinc-900 text-white">
@@ -221,8 +223,8 @@ export function Navbar() {
             </div>
           </div>
 
-          {/* Desktop Quick Nav */}
-          <nav aria-label="Primary Navigation" className="hidden xl:flex items-center gap-1">
+          {/* Desktop Quick Nav — strictly single-line, zero wrapping or overlap */}
+          <nav aria-label="Primary Navigation" className="hidden xl:flex items-center gap-1 shrink-0">
             {navItems.map((item) => {
               const active = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));
               const Icon = item.icon;
@@ -233,7 +235,9 @@ export function Navbar() {
                   onMouseEnter={() => playSound("hover")}
                   onClick={() => playSound("click")}
                   aria-current={active ? "page" : undefined}
-                  className={`px-3 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  className={`${
+                    item.extraWideOnly ? "hidden 2xl:inline-flex" : "inline-flex"
+                  } px-3.5 py-2 rounded-full text-xs font-semibold items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
                     active
                       ? "bg-orange-600/20 text-orange-400"
                       : isHeroRoute
@@ -241,7 +245,7 @@ export function Navbar() {
                       : "fnm-text-secondary hover:bg-[var(--bg-surface-soft)]"
                   }`}
                 >
-                  {Icon && <Icon className="h-3.5 w-3.5" />}
+                  {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
                   <span>{item.label}</span>
                 </Link>
               );

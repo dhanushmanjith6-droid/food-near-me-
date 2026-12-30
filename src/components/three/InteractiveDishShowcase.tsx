@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Plus, RotateCw, Sparkles, Star, Clock, Pause, Play } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
@@ -83,9 +83,11 @@ const SHOWCASE_ITEMS: Array<{
 export function InteractiveDishShowcase({ dishes }: { dishes: CatalogRefDish[] }) {
   const { lang, addToCart } = useApp();
   const { playSound } = useSound();
+  const sectionRef = useRef<HTMLElement>(null);
   const [selectedIdx, setSelectedIdx] = useState(0);
   const [paused, setPaused] = useState(false);
   const [hasWebGL, setHasWebGL] = useState(true);
+  const [isVisible, setIsVisible] = useState(false);
 
   useEffect(() => {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -97,13 +99,28 @@ export function InteractiveDishShowcase({ dishes }: { dishes: CatalogRefDish[] }
     } catch {
       setHasWebGL(false);
     }
+
+    // Mount & animate the lower 360° 3D studio ONLY when scrolled near the viewport
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setIsVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setIsVisible(entries[0]?.isIntersecting ?? false);
+      },
+      { rootMargin: "220px 0px", threshold: 0.01 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
 
   const current = SHOWCASE_ITEMS[selectedIdx];
   const liveDish = dishes.find((d) => d.id === current.dishId) || dishes[selectedIdx] || null;
 
   return (
-    <section className="relative py-20 sm:py-24 bg-[#110e0c] text-[#faf6f0] overflow-hidden border-y border-white/8">
+    <section ref={sectionRef} className="relative py-20 sm:py-24 bg-[#110e0c] text-[#faf6f0] overflow-hidden border-y border-white/8">
       <div aria-hidden="true" className="pointer-events-none absolute inset-0">
         <div
           className="absolute top-1/2 left-1/4 -translate-y-1/2 h-[420px] w-[420px] rounded-full blur-[130px] opacity-25 transition-colors duration-700"
@@ -142,8 +159,10 @@ export function InteractiveDishShowcase({ dishes }: { dishes: CatalogRefDish[] }
             data-cursor="DRAG 3D"
             className="lg:col-span-7 h-[360px] sm:h-[460px] rounded-[2rem] bg-gradient-to-b from-white/[0.04] to-black/40 border border-white/10 relative overflow-hidden"
           >
-            {hasWebGL ? (
-              <InteractiveDishCanvas modelId={current.modelId} accentHex={current.accentHex} paused={paused} />
+            {hasWebGL && isVisible ? (
+              <div className="absolute inset-0 w-full h-full">
+                <InteractiveDishCanvas modelId={current.modelId} accentHex={current.accentHex} paused={paused} active={isVisible} />
+              </div>
             ) : (
               <img
                 src={current.fallbackImg}
