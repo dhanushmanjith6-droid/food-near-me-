@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
 import { HYDERABAD_LOCALITIES } from "@/lib/delivery/geo";
+import { StudioPageBanner } from "@/components/studio/StudioPageBanner";
 
 interface ChefDashboardData {
   profile: {
@@ -328,19 +329,22 @@ export default function ChefDashboardPage() {
 
   if (!user || user.role !== "chef") {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-16 text-center space-y-4">
-        <ChefHat className="h-12 w-12 text-orange-600 mx-auto" />
-        <h1 className="text-2xl font-extrabold">Home Chef / Seller Dashboard</h1>
-        <p className="text-sm fnm-text-secondary">
-          Sign in with a Home Chef account (try demo chef <code>lakshmi@foodnearme.in</code> / <code>Chef@123</code> or register a new home kitchen for Admin verification).
-        </p>
-        <button
-          type="button"
-          onClick={() => setAuthModalOpen(true)}
-          className="px-6 py-3 rounded-2xl bg-orange-600 text-white font-bold text-sm cursor-pointer"
-        >
-          Sign In / Register as Home Chef
-        </button>
+      <div className="max-w-5xl mx-auto px-4 py-10 space-y-6">
+        <StudioPageBanner
+          eyebrow="Home Chef Partner Studio"
+          title="Home Chef / Seller Dashboard"
+          subtitle="Sign in with a Home Chef account or register your home kitchen with FSSAI & KYC verification to serve your neighbourhood."
+          rightSlot={
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              data-cursor="JOIN CHEF"
+              className="px-6 py-3 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-zinc-950 font-extrabold text-sm cursor-pointer shadow-lg shadow-orange-600/25 transition-transform active:scale-95"
+            >
+              Sign In / Register as Home Chef
+            </button>
+          }
+        />
       </div>
     );
   }
@@ -354,42 +358,42 @@ export default function ChefDashboardPage() {
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-8">
       {/* Header & Verification Status */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="text-2xl sm:text-3xl font-extrabold">{profile.kitchen_name}</h1>
+      <StudioPageBanner
+        eyebrow={`Home Chef Studio · ${profile.verification_status === "verified" ? "FSSAI & KYC Verified" : `Verification: ${profile.verification_status.toUpperCase()}`}`}
+        title={profile.kitchen_name}
+        subtitle={`${profile.locality} · FSSAI: ${profile.fssai_license_number || "Not submitted"} · Unified multi-provider dispatch & live kitchen queue enabled`}
+        rightSlot={
+          <div className="flex flex-wrap items-center gap-2.5">
             {profile.verification_status === "verified" ? (
-              <span className="px-3 py-1 rounded-full bg-green-600/15 text-green-700 dark:text-green-400 text-xs font-extrabold flex items-center gap-1">
-                <ShieldCheck className="h-4 w-4" /> FSSAI &amp; KYC Verified
+              <span className="px-3.5 py-2 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-xs font-extrabold inline-flex items-center gap-1.5">
+                <ShieldCheck className="h-4 w-4" /> FSSAI Verified
               </span>
             ) : (
-              <span className="px-3 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 text-xs font-extrabold flex items-center gap-1">
-                <ShieldAlert className="h-4 w-4" /> Verification: {profile.verification_status.toUpperCase()}
+              <span className="px-3.5 py-2 rounded-full bg-amber-500/20 border border-amber-400/30 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5">
+                <ShieldAlert className="h-4 w-4" /> {profile.verification_status.toUpperCase()}
               </span>
             )}
+            <button
+              type="button"
+              onClick={async () => {
+                await fetch("/api/chef/profile", {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ isAcceptingOrders: !profile.is_accepting_orders }),
+                });
+                await loadDashboard();
+              }}
+              className={`px-4 py-2 rounded-full font-extrabold text-xs cursor-pointer transition-colors ${
+                profile.is_accepting_orders
+                  ? "bg-emerald-500 hover:bg-emerald-600 text-zinc-950"
+                  : "bg-white/15 hover:bg-white/25 text-white border border-white/15"
+              }`}
+            >
+              {profile.is_accepting_orders ? "● Kitchen Open & Accepting Orders" : "○ Kitchen Paused"}
+            </button>
           </div>
-          <p className="text-xs fnm-text-muted mt-1">
-            {profile.locality} · FSSAI: {profile.fssai_license_number || "Not submitted"} · Unified multi-provider dispatch enabled
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={async () => {
-            await fetch("/api/chef/profile", {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ isAcceptingOrders: !profile.is_accepting_orders }),
-            });
-            await loadDashboard();
-          }}
-          className={`px-4 py-2.5 rounded-xl font-bold text-xs cursor-pointer ${
-            profile.is_accepting_orders ? "bg-green-600 text-white" : "bg-zinc-700 text-white"
-          }`}
-        >
-          {profile.is_accepting_orders ? "● Kitchen Open & Accepting Orders" : "○ Kitchen Paused"}
-        </button>
-      </div>
+        }
+      />
 
       {/* PHASE 4: LIVE KITCHEN PREP QUEUE (KDS) & LOW-STOCK BAR */}
       <div className="p-4 rounded-2xl fnm-surface-soft border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-3 text-xs">

@@ -17,6 +17,7 @@ import {
   UserCheck,
 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
+import { StudioPageBanner } from "@/components/studio/StudioPageBanner";
 
 const MILESTONES = [
   { key: "placed", label: "Order Placed" },
@@ -230,41 +231,36 @@ export default function LiveOrderTrackingPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <Link href="/orders" className="text-xs font-bold text-orange-600 flex items-center gap-1 mb-1">
-            <ArrowLeft className="h-3.5 w-3.5" /> Back to My Orders
-          </Link>
-          <h1 className="text-2xl sm:text-3xl font-extrabold flex items-center gap-2.5 flex-wrap">
-            <span>Order {order.order_number}</span>
-            <span className="px-3 py-1 rounded-full bg-orange-600 text-white text-xs font-extrabold uppercase">
-              {order.status.replace(/_/g, " ")}
-            </span>
-          </h1>
-          <p className="text-xs fnm-text-muted mt-1">
-            Unified FoodNearMe Live Tracking — track every step without switching apps.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span
-            className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold flex items-center gap-1.5 ${
-              liveConnected
-                ? "bg-green-600/15 text-green-700 dark:text-green-400"
-                : "bg-[var(--bg-surface-soft)] fnm-text-muted"
-            }`}
-          >
-            <span className={`h-2 w-2 rounded-full ${liveConnected ? "bg-green-600 animate-pulse" : "bg-zinc-400"}`} />
-            {liveConnected ? "Live SSE Connected" : "Reconnecting..."}
-          </span>
-          <button
-            type="button"
-            onClick={loadTracking}
-            className="px-4 py-2 rounded-xl fnm-surface text-xs font-bold flex items-center gap-1.5 hover:border-orange-500 cursor-pointer"
-          >
-            <RefreshCw className="h-3.5 w-3.5" /> Refresh
-          </button>
-        </div>
+      <div>
+        <Link href="/orders" className="inline-flex items-center gap-1.5 text-xs font-extrabold text-orange-600 hover:underline mb-3">
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to My Orders
+        </Link>
+        <StudioPageBanner
+          eyebrow={`Live Telemetry · ${order.status.replace(/_/g, " ").toUpperCase()}`}
+          title={`Order ${order.order_number}`}
+          subtitle="Unified FoodNearMe Live Tracking — monitor home kitchen prep, smart multi-provider dispatch, and rider telemetry in real time."
+          rightSlot={
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`px-3.5 py-2 rounded-full text-[11px] font-extrabold flex items-center gap-1.5 border ${
+                  liveConnected
+                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/30"
+                    : "bg-white/10 text-zinc-300 border-white/15"
+                }`}
+              >
+                <span className={`h-2 w-2 rounded-full ${liveConnected ? "bg-emerald-400 animate-pulse" : "bg-zinc-400"}`} />
+                {liveConnected ? "Live SSE Connected" : "Reconnecting..."}
+              </span>
+              <button
+                type="button"
+                onClick={loadTracking}
+                className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Refresh
+              </button>
+            </div>
+          }
+        />
       </div>
 
       {/* 9-Stage Delivery Milestone Progress */}

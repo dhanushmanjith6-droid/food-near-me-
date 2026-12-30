@@ -3,10 +3,24 @@
 import React, { useRef, useState } from "react";
 import { Sparkles, X, Send, CalendarDays, Search, AlertTriangle } from "lucide-react";
 import { useApp } from "./AppProvider";
+import { useSound } from "./studio/SoundProvider";
 import { t } from "@/lib/i18n";
+
+const EXAMPLE_QUERIES_EN = [
+  "Find spicy Andhra food under ₹200.",
+  "Suggest a healthy vegetarian lunch.",
+  "Show homemade biryani near me.",
+];
+
+const EXAMPLE_QUERIES_TE = [
+  "₹200 లోపు కారం ఆంధ్ర భోజనం చూపించు.",
+  "ఆరోగ్యకరమైన శాకాహార మధ్యాహ్న భోజనం సూచించు.",
+  "నా దగ్గరలో ఇంటి బిర్యానీ చూపించు.",
+];
 
 export function AiConciergeWidget() {
   const { lang, addToCart } = useApp();
+  const { playSound } = useSound();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<"search" | "planner" | "chat">("search");
   const [busy, setBusy] = useState(false);
@@ -52,19 +66,25 @@ export function AiConciergeWidget() {
   const openModal = () => dialogRef.current?.showModal();
   const closeModal = () => dialogRef.current?.close();
 
-  const runSmartSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const runSmartSearchQuery = async (q: string) => {
+    setSearchPrompt(q);
     setBusy(true);
+    playSound("click");
     try {
       const res = await fetch("/api/ai/search", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: searchPrompt, language: lang }),
+        body: JSON.stringify({ query: q, language: lang }),
       });
       if (res.ok) setSearchRes(await res.json());
     } finally {
       setBusy(false);
     }
+  };
+
+  const runSmartSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await runSmartSearchQuery(searchPrompt);
   };
 
   const runMealPlanner = async (e: React.FormEvent) => {
@@ -114,11 +134,17 @@ export function AiConciergeWidget() {
     <>
       <button
         type="button"
-        onClick={openModal}
-        className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-40 px-4 py-3 rounded-full bg-gradient-to-r from-orange-600 to-amber-500 text-white font-bold text-xs shadow-xl shadow-orange-600/30 flex items-center gap-2 hover:scale-105 transition-transform cursor-pointer"
+        data-cursor="ASK AI"
+        onClick={() => {
+          playSound("menu");
+          openModal();
+        }}
+        className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-40 px-4 py-3 rounded-full bg-[#161210]/95 hover:bg-orange-600 text-white border border-amber-400/40 font-extrabold text-xs shadow-2xl shadow-orange-900/40 backdrop-blur-xl flex items-center gap-2 hover:scale-105 transition-all cursor-pointer"
       >
-        <Sparkles className="h-4 w-4" />
-        <span>AI Food Concierge</span>
+        <span className="h-6 w-6 rounded-full bg-gradient-to-tr from-orange-600 to-amber-400 flex items-center justify-center">
+          <Sparkles className="h-3.5 w-3.5 text-white" />
+        </span>
+        <span>{lang === "te" ? "AI రుచి సహాయకుడు" : "AI Food Concierge"}</span>
       </button>
 
       <dialog
@@ -183,6 +209,18 @@ export function AiConciergeWidget() {
 
           {tab === "search" && (
             <div className="space-y-4">
+              <div className="flex flex-wrap gap-1.5">
+                {(lang === "te" ? EXAMPLE_QUERIES_TE : EXAMPLE_QUERIES_EN).map((sample) => (
+                  <button
+                    key={sample}
+                    type="button"
+                    onClick={() => runSmartSearchQuery(sample)}
+                    className="px-3 py-1.5 rounded-full bg-orange-600/12 hover:bg-orange-600 hover:text-white text-orange-700 dark:text-amber-300 text-[11px] font-bold transition-colors cursor-pointer"
+                  >
+                    &ldquo;{sample}&rdquo;
+                  </button>
+                ))}
+              </div>
               <form onSubmit={runSmartSearch} className="flex gap-2">
                 <input
                   value={searchPrompt}

@@ -12,6 +12,7 @@ import {
   Package,
 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
+import { StudioPageBanner } from "@/components/studio/StudioPageBanner";
 
 interface AssignmentRow {
   id: string;
@@ -100,19 +101,22 @@ export default function DeliveryPartnerPage() {
 
   if (!user || user.role !== "delivery_partner") {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-16 text-center space-y-4">
-        <Bike className="h-12 w-12 text-green-600 mx-auto" />
-        <h1 className="text-2xl font-extrabold">FoodNearMe Delivery Partner Portal</h1>
-        <p className="text-sm fnm-text-secondary">
-          Sign in as a Delivery Partner (demo verified rider: <code>ravi.rider@foodnearme.in</code> / <code>Rider@123</code>) or register to deliver fresh local homemade food.
-        </p>
-        <button
-          type="button"
-          onClick={() => setAuthModalOpen(true)}
-          className="px-6 py-3 rounded-2xl bg-green-600 text-white font-bold text-sm cursor-pointer"
-        >
-          Sign In / Join as Delivery Partner
-        </button>
+      <div className="max-w-5xl mx-auto px-4 py-10 space-y-6">
+        <StudioPageBanner
+          eyebrow="FoodNearMe Hyperlocal Fleet"
+          title="Delivery Partner Portal"
+          subtitle="Sign in as a verified Delivery Partner or register to pick up fresh neighbourhood homemade meals and earn transparent payouts."
+          rightSlot={
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              data-cursor="JOIN FLEET"
+              className="px-6 py-3 rounded-full bg-emerald-500 hover:bg-emerald-600 text-zinc-950 font-extrabold text-sm cursor-pointer shadow-lg shadow-emerald-600/25 transition-transform active:scale-95"
+            >
+              Sign In / Join as Delivery Partner
+            </button>
+          }
+        />
       </div>
     );
   }
@@ -125,41 +129,41 @@ export default function DeliveryPartnerPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="text-2xl sm:text-3xl font-extrabold">Delivery Partner Dashboard</h1>
+      <StudioPageBanner
+        eyebrow={`FoodNearMe Fleet · ${profile.verification_status === "verified" ? "KYC Verified" : `Verification: ${profile.verification_status}`}`}
+        title="Delivery Partner Dashboard"
+        subtitle={`${profile.vehicle_type.replace("_", " ").toUpperCase()} (${profile.vehicle_number}) · Zone: ${profile.service_locality} · DL: ${profile.driving_license_masked}`}
+        rightSlot={
+          <div className="flex flex-wrap items-center gap-2.5">
             {profile.verification_status === "verified" ? (
-              <span className="px-3 py-1 rounded-full bg-green-600/15 text-green-700 dark:text-green-400 text-xs font-extrabold flex items-center gap-1">
+              <span className="px-3.5 py-2 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-emerald-300 text-xs font-extrabold inline-flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4" /> KYC Verified
               </span>
             ) : (
-              <span className="px-3 py-1 rounded-full bg-amber-500/15 text-amber-700 text-xs font-extrabold flex items-center gap-1">
-                <ShieldAlert className="h-4 w-4" /> Verification: {profile.verification_status}
+              <span className="px-3.5 py-2 rounded-full bg-amber-500/20 border border-amber-400/30 text-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5">
+                <ShieldAlert className="h-4 w-4" /> {profile.verification_status}
               </span>
             )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                sendAction(
+                  { action: "toggle_online", isOnline: !profile.is_online },
+                  !profile.is_online ? "You are now ONLINE for FoodNearMe assignments!" : "You are now OFFLINE."
+                )
+              }
+              className={`px-5 py-2.5 rounded-full font-extrabold text-xs cursor-pointer transition-colors ${
+                profile.is_online
+                  ? "bg-emerald-500 hover:bg-emerald-600 text-zinc-950"
+                  : "bg-white/15 hover:bg-white/25 text-white border border-white/15"
+              }`}
+            >
+              {profile.is_online ? "● ONLINE — Accepting Deliveries" : "○ OFFLINE — Tap to Go Online"}
+            </button>
           </div>
-          <p className="text-xs fnm-text-muted mt-1">
-            {profile.vehicle_type.replace("_", " ").toUpperCase()} ({profile.vehicle_number}) · Zone: {profile.service_locality} · DL: {profile.driving_license_masked}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            sendAction(
-              { action: "toggle_online", isOnline: !profile.is_online },
-              !profile.is_online ? "You are now ONLINE for FoodNearMe assignments!" : "You are now OFFLINE."
-            )
-          }
-          className={`px-5 py-2.5 rounded-xl font-extrabold text-xs cursor-pointer ${
-            profile.is_online ? "bg-green-600 text-white" : "bg-zinc-700 text-white"
-          }`}
-        >
-          {profile.is_online ? "● ONLINE — Accepting Deliveries" : "○ OFFLINE — Tap to Go Online"}
-        </button>
-      </div>
+        }
+      />
 
       {/* KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

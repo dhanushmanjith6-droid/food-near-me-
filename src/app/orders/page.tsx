@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { Package, RotateCcw, XCircle, Star, LifeBuoy, Truck, ArrowRight } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
+import { StudioPageBanner } from "@/components/studio/StudioPageBanner";
 
 interface OrderSummary {
   id: string;
@@ -154,33 +155,39 @@ export default function OrdersPage() {
 
   if (!user) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-16 text-center space-y-4">
-        <Package className="h-12 w-12 text-orange-600 mx-auto" />
-        <h1 className="text-2xl font-extrabold">Track Orders &amp; Order History</h1>
-        <p className="text-sm fnm-text-secondary">
-          Sign in as a Customer (e.g. <code>ananya@foodnearme.in</code>) to view live multi-provider delivery tracking, reorder past meals, request refunds, or contact support.
-        </p>
-        <button
-          type="button"
-          onClick={() => setAuthModalOpen(true)}
-          className="px-6 py-3 rounded-2xl bg-orange-600 text-white font-bold text-sm cursor-pointer"
-        >
-          Sign In to View Orders
-        </button>
+      <div className="max-w-5xl mx-auto px-4 py-10 space-y-6">
+        <StudioPageBanner
+          eyebrow="Unified Customer Tracking"
+          title="Track Orders & Order History"
+          subtitle="Sign in as a Customer to view live multi-provider delivery tracking, reorder past meals in one tap, request refunds, or contact FoodNearMe support."
+          rightSlot={
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              data-cursor="SIGN IN"
+              className="px-6 py-3 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-zinc-950 font-extrabold text-sm cursor-pointer shadow-lg shadow-orange-600/25 transition-transform active:scale-95"
+            >
+              Sign In to View Orders
+            </button>
+          }
+        />
       </div>
     );
   }
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-10">
-      <div>
-        <h1 className="text-3xl font-extrabold flex items-center gap-2">
-          <Package className="h-7 w-7 text-orange-600" /> My Orders &amp; Live Tracking
-        </h1>
-        <p className="text-sm fnm-text-secondary mt-1">
-          Track live multi-provider deliveries, reorder favourites in one tap, review home chefs, or submit cancellation &amp; support requests.
-        </p>
-      </div>
+      <StudioPageBanner
+        eyebrow="Customer Order Vault"
+        title="My Orders & Live Tracking"
+        subtitle="Track live multi-provider deliveries, reorder favourites in one tap, review home chefs, or submit cancellation & support requests."
+        rightSlot={
+          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 border border-white/15 text-xs font-bold text-amber-300">
+            <Package className="h-4 w-4 text-orange-400" />
+            <span>{orders.length} Total Orders</span>
+          </div>
+        }
+      />
 
       {/* Orders List */}
       <section className="space-y-4">

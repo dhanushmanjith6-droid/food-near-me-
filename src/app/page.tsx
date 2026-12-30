@@ -2,6 +2,8 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
 import {
   Search,
   Sparkles,
@@ -15,13 +17,20 @@ import {
   CalendarHeart,
   X,
   Plus,
-  Truck,
-  CheckCircle2,
+  Check,
+  RotateCcw,
   SlidersHorizontal,
 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
+import { useSound } from "@/components/studio/SoundProvider";
+import { Hero3DSection } from "@/components/three/Hero3DSection";
+import { InteractiveDishShowcase } from "@/components/three/InteractiveDishShowcase";
+import { HorizontalCuisineShowcase } from "@/components/studio/HorizontalCuisineShowcase";
+import { TiltCard } from "@/components/studio/TiltCard";
 import { t } from "@/lib/i18n";
 import { HYDERABAD_LOCALITIES } from "@/lib/delivery/geo";
+
+gsap.registerPlugin(ScrollTrigger);
 
 interface Category {
   id: string;
@@ -74,18 +83,6 @@ interface DishCard {
   distanceKm: number;
 }
 
-interface PersonalizedPick {
-  id: string;
-  name: string;
-  name_te: string | null;
-  price: number;
-  cuisine: string;
-  kitchen_name: string;
-  image_url: string;
-  rating_avg: number;
-  matchReason: string;
-}
-
 interface SubPlan {
   id: string;
   planName: string;
@@ -111,6 +108,18 @@ interface ReviewCard {
   dish_name: string | null;
 }
 
+interface PersonalizedPick {
+  id: string;
+  name: string;
+  name_te: string | null;
+  price: number;
+  cuisine: string;
+  kitchen_name: string;
+  image_url: string;
+  rating_avg: number;
+  matchReason: string;
+}
+
 export default function HomePage() {
   const {
     lang,
@@ -122,8 +131,11 @@ export default function HomePage() {
     toggleFavourite,
     user,
     setAuthModalOpen,
+    refreshCart,
+    setCartModalOpen,
     showToast,
   } = useApp();
+  const { playSound } = useSound();
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [chefs, setChefs] = useState<ChefCard[]>([]);
@@ -133,15 +145,18 @@ export default function HomePage() {
   const [reviews, setReviews] = useState<ReviewCard[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Filters
+  // Filters + One-Tap Reorder + Favourites Filter
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
   const [selectedChefId, setSelectedChefId] = useState("");
   const [dietary, setDietary] = useState("all");
   const [spice, setSpice] = useState("all");
   const [maxPrice, setMaxPrice] = useState<string>("");
+  const [favouritesOnly, setFavouritesOnly] = useState(false);
+  const [lastOrder, setLastOrder] = useState<{ id: string; order_number: string; kitchen_name: string } | null>(null);
+  const [recentlyAddedId, setRecentlyAddedId] = useState<string | null>(null);
 
-  // AI personalized rail & quick search banner
+  // Personalized AI & Quick Search
   const [personalized, setPersonalized] = useState<{
     headline: string;
     signalsUsed: string[];
@@ -155,6 +170,7 @@ export default function HomePage() {
   // Dish detail native <dialog>
   const [activeDish, setActiveDish] = useState<DishCard | null>(null);
   const dishDialogRef = useRef<HTMLDialogElement>(null);
+  const revealScopeRef = useRef<HTMLDivElement>(null);
 
   const loadCatalog = async () => {
     setLoading(true);
@@ -187,6 +203,7 @@ export default function HomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locality, selectedCategory, selectedChefId, dietary, spice, maxPrice]);
 
+  // Fetch personalized recommendations & latest order for 1-tap reorder
   useEffect(() => {
     fetch(`/api/ai/recommendations?lang=${lang}`, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
@@ -194,7 +211,48 @@ export default function HomePage() {
         if (d?.dishes?.length) setPersonalized(d);
       })
       .catch(() => {});
-  }, [user?.id, lang, favourites.length]);
+
+    if (user?.role === "customer") {
+      fetch("/api/orders", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.orders?.[0]) setLastOrder(d.orders[0]);
+        })
+        .catch(() => {});
+    } else {
+      setLastOrder(null);
+    }
+  }, [user?.id, user?.role, lang, favourites.length]);
+
+  // GSAP ScrollTrigger Reveals (strictly respecting prefers-reduced-motion)
+  useEffect(() => {
+    const scope = revealScopeRef.current;
+    if (!scope) return;
+    const mm = gsap.matchMedia();
+    mm.add("(prefers-reduced-motion: no-preference)", () => {
+      const ctx = gsap.context(() => {
+        gsap.utils.toArray<HTMLElement>(".fnm-scroll-reveal").forEach((el) => {
+          gsap.fromTo(
+            el,
+            { y: 26, opacity: 0 },
+            {
+              y: 0,
+              opacity: 1,
+              duration: 0.72,
+              ease: "power3.out",
+              scrollTrigger: {
+                trigger: el,
+                start: "top 88%",
+                once: true,
+              },
+            }
+          );
+        });
+      }, scope);
+      return () => ctx.revert();
+    });
+    return () => mm.revert();
+  }, [loading]);
 
   useEffect(() => {
     const dialog = dishDialogRef.current;
@@ -203,8 +261,33 @@ export default function HomePage() {
     else if (!activeDish && dialog.open) dialog.close();
   }, [activeDish]);
 
+  const handleAnimatedAddToCart = async (dishId: string) => {
+    playSound("add");
+    setRecentlyAddedId(dishId);
+    await addToCart(dishId, 1);
+    setTimeout(() => {
+      setRecentlyAddedId((cur) => (cur === dishId ? null : cur));
+    }, 1100);
+  };
+
+  const handleOneTapReorder = async () => {
+    if (!lastOrder) return;
+    playSound("add");
+    const res = await fetch(`/api/orders/${lastOrder.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "reorder" }),
+    });
+    if (res.ok) {
+      await refreshCart();
+      setCartModalOpen(true);
+      showToast(`Reordered ${lastOrder.order_number} from ${lastOrder.kitchen_name}!`, "success");
+    }
+  };
+
   const handleAiSmartSearch = async (e: React.FormEvent) => {
     e.preventDefault();
+    playSound("click");
     await loadCatalog();
     if (searchQuery.trim().length < 3) {
       setAiSummary(null);
@@ -234,6 +317,7 @@ export default function HomePage() {
   };
 
   const handleQuickSubscribe = async (plan: SubPlan) => {
+    playSound("click");
     if (!user) {
       showToast("Sign in to activate your homemade meal subscription.", "info");
       setAuthModalOpen(true);
@@ -253,6 +337,7 @@ export default function HomePage() {
       }),
     });
     if (res.ok) {
+      playSound("success");
       showToast(`Subscribed to ${plan.planName}! Manage pauses anytime in Subscriptions.`, "success");
     } else {
       const d = await res.json();
@@ -263,6 +348,8 @@ export default function HomePage() {
   const isFav = (type: "chef" | "dish", id: string) =>
     favourites.some((f) => f.target_type === type && f.target_id === id);
 
+  const visibleDishes = favouritesOnly ? dishes.filter((d) => isFav("dish", d.id)) : dishes;
+
   const dietaryDot = (type: DishCard["dietary_type"]) => {
     if (type === "non_veg") return "border-red-600 text-red-600 bg-red-600";
     if (type === "eggetarian") return "border-amber-600 text-amber-600 bg-amber-600";
@@ -270,153 +357,136 @@ export default function HomePage() {
   };
 
   return (
-    <div className="space-y-12 pb-12">
-      {/* 1 & 2. PREMIUM HERO WITH LOCATION SELECTOR & AI SMART SEARCH BAR */}
-      <section className="relative overflow-hidden border-b border-[var(--border-subtle)] bg-gradient-to-b from-orange-600/10 via-[var(--bg-page)] to-[var(--bg-page)]">
-        <div className="max-w-7xl mx-auto px-4 py-8 lg:py-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-          <div className="lg:col-span-7 space-y-5 fnm-animate-in">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-green-600/12 border border-green-600/25 text-green-700 dark:text-green-400 text-xs font-bold">
-              <ShieldCheck className="h-4 w-4" />
-              <span>{t(lang, "heroBadge")}</span>
+    <div ref={revealScopeRef} className="pb-10">
+      {/* ACT I: FULL-SCREEN IMMERSIVE 3D INDIAN PLATTER HERO */}
+      <Hero3DSection />
+
+      {/* ACT II: HORIZONTAL SCROLLING FEATURED CUISINES SHOWCASE (GSAP ScrollTrigger) */}
+      <HorizontalCuisineShowcase onSelectCategory={(slug) => setSelectedCategory(slug)} />
+
+      {/* CINEMATIC TRANSITION BAND: DARK CHARCOAL -> WARM CREAM */}
+      <div
+        aria-hidden="true"
+        className="h-20 bg-gradient-to-b from-[#13100e] via-[#13100e]/30 to-[var(--bg-page)]"
+      />
+
+      {/* ACT III: LIVE MARKETPLACE DISCOVERY (WARM CREAM / ADAPTIVE SURFACE) */}
+      <div id="marketplace-discovery" className="max-w-7xl mx-auto px-4 sm:px-6 space-y-14 pb-16">
+        {/* Search, Locality, One-Tap Reorder & Promotional Strip */}
+        <section className="fnm-scroll-reveal space-y-5">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+            <div>
+              <span className="text-xs font-extrabold uppercase tracking-[0.18em] text-orange-600">
+                Live Local Discovery · {locality}
+              </span>
+              <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight mt-1">
+                {lang === "te" ? "మీ ప్రాంతంలో తాజా ఇంటి వంటకాలు" : "Freshly cooked around your neighbourhood."}
+              </h2>
             </div>
 
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-[1.12]">
-              {t(lang, "heroTitle")}
-            </h1>
-
-            <p className="font-editorial italic text-orange-600 text-lg">
-              &ldquo;{t(lang, "tagline")}&rdquo;
-            </p>
-
-            <p className="text-sm sm:text-base fnm-text-secondary max-w-2xl leading-relaxed">
-              {t(lang, "heroSubtitle")}
-            </p>
-
-            {/* Mobile + Hero Location Selector & Smart Search Bar */}
-            <form
-              onSubmit={handleAiSmartSearch}
-              className="p-2 rounded-2xl fnm-surface shadow-lg shadow-orange-950/5 flex flex-col sm:flex-row gap-2"
-            >
-              <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[var(--bg-surface-soft)] sm:w-52 shrink-0">
-                <MapPin className="h-4 w-4 text-orange-600 shrink-0" />
-                <select
-                  aria-label="Choose your delivery locality"
-                  value={locality}
-                  onChange={(e) => setLocality(e.target.value)}
-                  className="bg-transparent text-xs font-bold w-full focus:outline-none cursor-pointer"
-                >
-                  {HYDERABAD_LOCALITIES.map((l) => (
-                    <option key={l.name} value={l.name} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
-                      {l.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex items-center gap-2 flex-1 px-2">
-                <Search className="h-4 w-4 fnm-text-muted shrink-0" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t(lang, "searchPlaceholder")}
-                  className="w-full bg-transparent text-sm py-2 focus:outline-none"
-                />
-              </div>
-
+            {lastOrder && (
               <button
-                type="submit"
-                disabled={aiLoading}
-                className="px-5 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                type="button"
+                data-cursor="REORDER"
+                onClick={handleOneTapReorder}
+                className="self-start lg:self-auto px-5 py-3 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-extrabold flex items-center gap-2 hover:scale-[1.02] transition-transform shadow-lg cursor-pointer"
               >
-                <Sparkles className="h-4 w-4" />
-                <span>{aiLoading ? "Searching..." : t(lang, "smartSearchBtn")}</span>
+                <RotateCcw className="h-4 w-4 text-amber-400 dark:text-orange-600" />
+                <span>One-Tap Reorder · {lastOrder.kitchen_name}</span>
               </button>
-            </form>
-
-            {aiSummary && (
-              <div className="p-3.5 rounded-2xl bg-orange-600/10 border border-orange-600/25 text-xs space-y-1">
-                <div className="font-bold text-orange-700 dark:text-orange-400 flex items-center gap-1.5">
-                  <Sparkles className="h-3.5 w-3.5" /> AI Recommendation
-                </div>
-                <p>{aiSummary}</p>
-                {aiDisclaimer && <p className="text-[10px] fnm-text-muted">{aiDisclaimer}</p>}
-              </div>
             )}
-
-            <div className="flex flex-wrap items-center gap-4 pt-1 text-xs fnm-text-secondary">
-              <span className="flex items-center gap-1.5 font-semibold">
-                <CheckCircle2 className="h-4 w-4 text-green-600" /> Admin-Verified Home Chefs
-              </span>
-              <span className="flex items-center gap-1.5 font-semibold">
-                <Truck className="h-4 w-4 text-orange-600" /> Multi-Provider Smart Delivery
-              </span>
-              <span className="flex items-center gap-1.5 font-semibold">
-                <CalendarHeart className="h-4 w-4 text-orange-600" /> Pauseable Tiffin Plans
-              </span>
-            </div>
           </div>
 
-          <div className="lg:col-span-5">
-            <div className="relative rounded-3xl overflow-hidden shadow-2xl border border-[var(--border-subtle)] aspect-[16/11]">
-              <img
-                src="/images/hero-homestyle-spread.jpg"
-                alt="Abundant authentic Indian homemade meal spread on warm wood table"
-                className="w-full h-full object-cover"
+          {/* Location Selector + Smart Search Bar */}
+          <form
+            onSubmit={handleAiSmartSearch}
+            className="p-2 rounded-[1.5rem] fnm-surface shadow-xl shadow-orange-950/5 flex flex-col sm:flex-row gap-2"
+          >
+            <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-[var(--bg-surface-soft)] sm:w-56 shrink-0">
+              <MapPin className="h-4 w-4 text-orange-600 shrink-0" />
+              <select
+                aria-label="Choose your delivery locality"
+                value={locality}
+                onChange={(e) => setLocality(e.target.value)}
+                className="bg-transparent text-xs font-bold w-full focus:outline-none cursor-pointer"
+              >
+                {HYDERABAD_LOCALITIES.map((l) => (
+                  <option key={l.name} value={l.name} className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2 flex-1 px-3">
+              <Search className="h-4 w-4 fnm-text-muted shrink-0" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t(lang, "searchPlaceholder")}
+                className="w-full bg-transparent text-sm py-2 focus:outline-none"
               />
-              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-5 text-white">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] uppercase tracking-wider text-amber-300 font-bold">
-                      Freshly Cooked Today
-                    </p>
-                    <p className="font-bold text-sm">Andhra Thalis · Hyderabadi Biryani · Homestyle Tiffins</p>
-                  </div>
-                  <span className="px-3 py-1 rounded-full bg-green-600 text-white text-xs font-extrabold shrink-0">
-                    From ₹110
-                  </span>
-                </div>
-              </div>
             </div>
-          </div>
-        </div>
-      </section>
 
-      <div className="max-w-7xl mx-auto px-4 space-y-12">
-        {/* 3. PROMOTIONAL BANNER */}
-        <section className="rounded-3xl bg-gradient-to-r from-orange-600 via-orange-500 to-amber-500 text-white p-6 sm:p-8 shadow-xl shadow-orange-600/20 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/20 text-[11px] font-extrabold uppercase tracking-wider">
-              Launch Offer · Hyderabad
-            </span>
-            <h2 className="text-xl sm:text-2xl font-extrabold">{t(lang, "promoTitle")}</h2>
-            <p className="text-xs sm:text-sm text-orange-50 max-w-xl">{t(lang, "promoSubtitle")}</p>
-          </div>
-          <div className="flex items-center gap-3 shrink-0">
             <button
-              type="button"
-              onClick={() => applyCouponToCart("HOME50")}
-              className="px-5 py-3 rounded-2xl bg-white text-orange-700 font-extrabold text-xs sm:text-sm hover:bg-orange-50 transition-colors shadow-md cursor-pointer"
+              type="submit"
+              disabled={aiLoading}
+              className="px-6 py-3 rounded-2xl bg-gradient-to-r from-orange-600 to-amber-500 hover:from-orange-700 hover:to-amber-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-all"
             >
-              {t(lang, "promoCta")}
+              <Sparkles className="h-4 w-4" />
+              <span>{aiLoading ? "Searching..." : t(lang, "smartSearchBtn")}</span>
             </button>
-            <Link
-              href="/subscriptions"
-              className="px-5 py-3 rounded-2xl bg-zinc-900/25 hover:bg-zinc-900/35 border border-white/30 text-white font-bold text-xs sm:text-sm transition-colors"
-            >
-              {t(lang, "mealPlans")}
-            </Link>
+          </form>
+
+          {aiSummary && (
+            <div className="p-4 rounded-2xl bg-orange-600/10 border border-orange-600/25 text-xs space-y-1">
+              <div className="font-bold text-orange-700 dark:text-amber-300 flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5" /> AI Taste Concierge Match
+              </div>
+              <p>{aiSummary}</p>
+              {aiDisclaimer && <p className="text-[10px] fnm-text-muted">{aiDisclaimer}</p>}
+            </div>
+          )}
+
+          {/* Promotional Banner */}
+          <div className="rounded-[2rem] bg-gradient-to-r from-[#181310] via-[#261a12] to-[#ea580c] text-white p-6 sm:p-8 shadow-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 border border-amber-500/20">
+            <div className="space-y-1.5">
+              <span className="inline-block px-3 py-0.5 rounded-full bg-amber-400/20 border border-amber-400/30 text-amber-300 text-[11px] font-extrabold uppercase tracking-wider">
+                Launch Offer · Hyderabad
+              </span>
+              <h3 className="text-xl sm:text-2xl font-extrabold">{t(lang, "promoTitle")}</h3>
+              <p className="text-xs sm:text-sm text-zinc-200 max-w-xl">{t(lang, "promoSubtitle")}</p>
+            </div>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  playSound("success");
+                  applyCouponToCart("HOME50");
+                }}
+                className="px-5 py-3 rounded-full bg-white text-orange-700 font-extrabold text-xs sm:text-sm hover:bg-amber-50 transition-colors shadow-lg cursor-pointer"
+              >
+                {t(lang, "promoCta")}
+              </button>
+              <Link
+                href="/subscriptions"
+                className="px-5 py-3 rounded-full bg-white/10 hover:bg-white/20 border border-white/25 text-white font-bold text-xs sm:text-sm transition-colors"
+              >
+                {t(lang, "mealPlans")}
+              </Link>
+            </div>
           </div>
         </section>
 
-        {/* 4. FOOD CATEGORIES + DIETARY / PRICE / SPICE FILTERS */}
-        <section className="space-y-4">
+        {/* Interactive Categories + Dietary / Price / Spice / Favourites Filters */}
+        <section className="fnm-scroll-reveal space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-xl sm:text-2xl font-extrabold flex items-center gap-2">
               <Utensils className="h-5 w-5 text-orange-600" />
               {t(lang, "categoriesHeading")}
             </h2>
-            {(selectedCategory || selectedChefId || dietary !== "all" || spice !== "all" || maxPrice || searchQuery) && (
+            {(selectedCategory || selectedChefId || dietary !== "all" || spice !== "all" || maxPrice || searchQuery || favouritesOnly) && (
               <button
                 type="button"
                 onClick={() => {
@@ -426,6 +496,7 @@ export default function HomePage() {
                   setSpice("all");
                   setMaxPrice("");
                   setSearchQuery("");
+                  setFavouritesOnly(false);
                   setAiSummary(null);
                 }}
                 className="text-xs font-bold text-orange-600 hover:underline cursor-pointer"
@@ -438,8 +509,11 @@ export default function HomePage() {
           <div className="flex gap-2.5 overflow-x-auto pb-2">
             <button
               type="button"
-              onClick={() => setSelectedCategory("")}
-              className={`px-4 py-2.5 rounded-2xl text-xs font-bold whitespace-nowrap border transition-all cursor-pointer ${
+              onClick={() => {
+                playSound("click");
+                setSelectedCategory("");
+              }}
+              className={`px-4 py-2.5 rounded-full text-xs font-bold whitespace-nowrap border transition-all cursor-pointer ${
                 selectedCategory === ""
                   ? "bg-orange-600 text-white border-orange-600 shadow-md shadow-orange-600/20"
                   : "fnm-surface hover:border-orange-500"
@@ -451,8 +525,11 @@ export default function HomePage() {
               <button
                 key={cat.id}
                 type="button"
-                onClick={() => setSelectedCategory(cat.slug === selectedCategory ? "" : cat.slug)}
-                className={`px-4 py-2.5 rounded-2xl text-xs font-bold whitespace-nowrap border transition-all cursor-pointer ${
+                onClick={() => {
+                  playSound("click");
+                  setSelectedCategory(cat.slug === selectedCategory ? "" : cat.slug);
+                }}
+                className={`px-4 py-2.5 rounded-full text-xs font-bold whitespace-nowrap border transition-all cursor-pointer ${
                   selectedCategory === cat.slug
                     ? "bg-orange-600 text-white border-orange-600 shadow-md shadow-orange-600/20"
                     : "fnm-surface hover:border-orange-500"
@@ -463,8 +540,7 @@ export default function HomePage() {
             ))}
           </div>
 
-          {/* Dietary, Spice & Price Filter Bar */}
-          <div className="p-3.5 rounded-2xl fnm-surface flex flex-wrap items-center gap-3 text-xs">
+          <div className="p-3.5 rounded-2xl fnm-surface flex flex-wrap items-center gap-2.5 text-xs">
             <span className="font-bold flex items-center gap-1 fnm-text-muted">
               <SlidersHorizontal className="h-3.5 w-3.5" /> Filters:
             </span>
@@ -481,8 +557,11 @@ export default function HomePage() {
                 <button
                   key={val}
                   type="button"
-                  onClick={() => setDietary(val)}
-                  className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer ${
+                  onClick={() => {
+                    playSound("click");
+                    setDietary(val);
+                  }}
+                  className={`px-3 py-1.5 rounded-full font-bold cursor-pointer transition-colors ${
                     dietary === val
                       ? "bg-green-600 text-white"
                       : "bg-[var(--bg-surface-soft)] fnm-text-secondary hover:text-green-600"
@@ -497,7 +576,7 @@ export default function HomePage() {
               aria-label="Filter by spice level"
               value={spice}
               onChange={(e) => setSpice(e.target.value)}
-              className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-soft)] border border-[var(--border-subtle)] font-semibold cursor-pointer"
+              className="px-3 py-1.5 rounded-full bg-[var(--bg-surface-soft)] border border-[var(--border-subtle)] font-semibold cursor-pointer"
             >
               <option value="all">Any Spice</option>
               <option value="mild">Mild / Comfort</option>
@@ -509,123 +588,49 @@ export default function HomePage() {
               aria-label="Filter by max price"
               value={maxPrice}
               onChange={(e) => setMaxPrice(e.target.value)}
-              className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface-soft)] border border-[var(--border-subtle)] font-semibold cursor-pointer"
+              className="px-3 py-1.5 rounded-full bg-[var(--bg-surface-soft)] border border-[var(--border-subtle)] font-semibold cursor-pointer"
             >
               <option value="">Any Price</option>
               <option value="150">Under ₹150</option>
               <option value="200">Under ₹200</option>
               <option value="250">Under ₹250</option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => {
+                playSound("click");
+                setFavouritesOnly((v) => !v);
+              }}
+              className={`px-3.5 py-1.5 rounded-full font-bold flex items-center gap-1 cursor-pointer transition-colors ${
+                favouritesOnly
+                  ? "bg-red-600 text-white"
+                  : "bg-[var(--bg-surface-soft)] fnm-text-secondary hover:text-red-500"
+              }`}
+            >
+              <Heart className={`h-3.5 w-3.5 ${favouritesOnly ? "fill-white" : ""}`} />
+              <span>Favourites</span>
+            </button>
           </div>
         </section>
 
-        {/* 5. NEARBY VERIFIED HOME CHEFS */}
-        <section className="space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xl sm:text-2xl font-extrabold">{t(lang, "nearbyChefsHeading")}</h2>
-              <p className="text-xs fnm-text-muted">
-                Sorted by distance from <strong>{locality}</strong> · Click a kitchen to view their menu
-              </p>
-            </div>
-            <Link href="/chef" className="text-xs font-bold text-orange-600 hover:underline">
-              Cook with FoodNearMe →
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {chefs.map((chef) => {
-              const selected = selectedChefId === chef.id;
-              return (
-                <article
-                  key={chef.id}
-                  className={`rounded-3xl fnm-surface overflow-hidden transition-all hover:shadow-xl ${
-                    selected ? "ring-2 ring-orange-600" : ""
-                  }`}
-                >
-                  <div className="relative h-40">
-                    <img
-                      src={chef.kitchen_photo_urls[0] || "/images/dish-andhra-thali.jpg"}
-                      alt={chef.kitchen_name}
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-green-700/90 text-white text-[11px] font-bold flex items-center gap-1 backdrop-blur-sm">
-                      <ShieldCheck className="h-3.5 w-3.5" /> {t(lang, "verifiedKitchen")}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => toggleFavourite("chef", chef.id)}
-                      aria-label={`Favourite ${chef.kitchen_name}`}
-                      className="absolute top-3 right-3 h-8 w-8 rounded-full bg-black/45 text-white flex items-center justify-center hover:scale-110 transition-transform cursor-pointer"
-                    >
-                      <Heart
-                        className={`h-4 w-4 ${isFav("chef", chef.id) ? "fill-red-500 text-red-500" : ""}`}
-                      />
-                    </button>
-                  </div>
-                  <div className="p-4 space-y-2.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="font-extrabold text-base leading-snug">
-                          {lang === "te" && chef.kitchen_name_te ? chef.kitchen_name_te : chef.kitchen_name}
-                        </h3>
-                        <p className="text-xs fnm-text-muted">
-                          Chef {chef.chef_name} · {chef.locality} ({chef.distanceKm} km)
-                        </p>
-                      </div>
-                      <span className="px-2 py-1 rounded-xl bg-green-600 text-white text-xs font-extrabold flex items-center gap-0.5 shrink-0">
-                        <Star className="h-3 w-3 fill-white" /> {chef.rating_avg.toFixed(1)}
-                      </span>
-                    </div>
-
-                    <p className="text-xs fnm-text-secondary line-clamp-2">
-                      {lang === "te" && chef.bio_te ? chef.bio_te : chef.bio}
-                    </p>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      {chef.specialties.slice(0, 3).map((sp) => (
-                        <span
-                          key={sp}
-                          className="px-2 py-0.5 rounded-lg bg-[var(--bg-surface-soft)] text-[11px] font-semibold"
-                        >
-                          {sp}
-                        </span>
-                      ))}
-                    </div>
-
-                    <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs">
-                      <span className="fnm-text-muted flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5 text-orange-600" /> {chef.avg_prep_time_mins} {t(lang, "prepMins")}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedChefId(selected ? "" : chef.id)}
-                        className="font-bold text-orange-600 hover:underline cursor-pointer"
-                      >
-                        {selected ? "Showing Kitchen Menu ✓" : "Filter Kitchen Menu →"}
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* PHASE 5: PERSONALIZED AI RECOMMENDATIONS RAIL */}
+        {/* Personalized AI Recommendations Rail */}
         {personalized && personalized.dishes.length > 0 && (
-          <section className="rounded-3xl p-6 bg-gradient-to-br from-orange-600/8 via-[var(--bg-surface)] to-green-600/8 border border-orange-600/20 space-y-4">
+          <section className="fnm-scroll-reveal rounded-[2rem] p-6 bg-gradient-to-br from-orange-600/8 via-[var(--bg-surface)] to-green-600/8 border border-orange-600/20 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-orange-600">
-                  <Sparkles className="h-3.5 w-3.5" /> Personalized For You
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.16em] text-orange-600">
+                  <Sparkles className="h-3.5 w-3.5" /> Personalized For Your Palate
                 </span>
-                <h2 className="text-lg sm:text-xl font-extrabold mt-0.5">{personalized.headline}</h2>
+                <h2 className="text-lg sm:text-2xl font-extrabold mt-0.5">{personalized.headline}</h2>
               </div>
               {personalized.signalsUsed.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {personalized.signalsUsed.map((s) => (
-                    <span key={s} className="px-2.5 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold fnm-text-secondary">
+                    <span
+                      key={s}
+                      className="px-2.5 py-0.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[10px] font-bold fnm-text-secondary"
+                    >
                       {s}
                     </span>
                   ))}
@@ -634,205 +639,320 @@ export default function HomePage() {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {personalized.dishes.map((pick) => (
-                <div key={pick.id} className="p-3.5 rounded-2xl fnm-surface flex flex-col justify-between gap-3 hover:border-orange-500 transition-colors">
-                  <div className="flex items-center gap-3">
-                    <img src={pick.image_url} alt={pick.name} className="h-16 w-16 rounded-2xl object-cover shrink-0" />
-                    <div className="min-w-0">
-                      <span className="inline-block px-2 py-0.5 rounded-md bg-green-600/12 text-green-700 dark:text-green-400 text-[10px] font-extrabold mb-1">
-                        {pick.matchReason}
-                      </span>
-                      <h3 className="font-bold text-xs line-clamp-2">
-                        {lang === "te" && pick.name_te ? pick.name_te : pick.name}
-                      </h3>
-                      <p className="text-[11px] fnm-text-muted truncate">{pick.kitchen_name}</p>
+                <TiltCard key={pick.id} cursorLabel="ADD" className="rounded-2xl">
+                  <div className="p-3.5 rounded-2xl fnm-surface flex flex-col justify-between gap-3 h-full">
+                    <div className="flex items-center gap-3">
+                      <img src={pick.image_url} alt={pick.name} className="h-16 w-16 rounded-2xl object-cover shrink-0" />
+                      <div className="min-w-0">
+                        <span className="inline-block px-2 py-0.5 rounded-md bg-green-600/12 text-green-700 dark:text-green-400 text-[10px] font-extrabold mb-1">
+                          {pick.matchReason}
+                        </span>
+                        <h3 className="font-bold text-xs line-clamp-2">
+                          {lang === "te" && pick.name_te ? pick.name_te : pick.name}
+                        </h3>
+                        <p className="text-[11px] fnm-text-muted truncate">{pick.kitchen_name}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
+                      <span className="font-extrabold text-sm text-orange-600">₹{pick.price}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleAnimatedAddToCart(pick.id)}
+                        className="px-3.5 py-1.5 rounded-full bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        {recentlyAddedId === pick.id ? "Added ✓" : "+ Add"}
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
-                    <span className="font-extrabold text-sm text-orange-600">₹{pick.price}</span>
-                    <button
-                      type="button"
-                      onClick={() => addToCart(pick.id, 1)}
-                      className="px-3 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-[11px] font-bold cursor-pointer"
-                    >
-                      + Add
-                    </button>
-                  </div>
-                </div>
+                </TiltCard>
               ))}
             </div>
             <p className="text-[10px] fnm-text-muted">{personalized.disclaimer}</p>
           </section>
         )}
 
-        {/* 6. POPULAR HOMEMADE DISHES */}
-        <section id="explore-dishes" className="space-y-4">
-          <div className="flex items-center justify-between">
+        {/* Nearby Verified Home Chefs */}
+        <section className="fnm-scroll-reveal space-y-5">
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-xl sm:text-2xl font-extrabold">{t(lang, "popularDishesHeading")}</h2>
+              <h2 className="text-2xl sm:text-3xl font-extrabold">{t(lang, "nearbyChefsHeading")}</h2>
               <p className="text-xs fnm-text-muted">
-                {loading ? "Loading fresh homemade dishes..." : `Showing ${dishes.length} homemade dishes available near you`}
+                Sorted by proximity to <strong>{locality}</strong> · Click a kitchen to explore their dishes
               </p>
             </div>
+            <Link href="/chef" className="text-xs font-bold text-orange-600 hover:underline">
+              Open Home Chef Studio →
+            </Link>
           </div>
 
-          {dishes.length === 0 && !loading ? (
-            <div className="p-10 rounded-3xl fnm-surface text-center space-y-2">
-              <p className="font-bold">No dishes matched your current filters.</p>
-              <p className="text-xs fnm-text-muted">Try clearing price, dietary, or search filters.</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {dishes.map((dish) => (
-                <article
-                  key={dish.id}
-                  className="rounded-3xl fnm-surface overflow-hidden flex flex-col hover:shadow-xl transition-all group"
-                >
-                  <div className="relative aspect-[16/11] overflow-hidden cursor-pointer" onClick={() => setActiveDish(dish)}>
-                    <img
-                      src={dish.image_url}
-                      alt={dish.name}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                    <div className="absolute top-3 left-3 flex items-center gap-1.5">
-                      {dish.is_todays_special && (
-                        <span className="px-2.5 py-1 rounded-full bg-orange-600 text-white text-[10px] font-extrabold uppercase flex items-center gap-1 shadow">
-                          <Flame className="h-3 w-3" /> Today&apos;s Special
-                        </span>
-                      )}
-                      <span className="px-2 py-1 rounded-full bg-black/60 text-white text-[10px] font-bold backdrop-blur-sm">
-                        {dish.cuisine}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleFavourite("dish", dish.id);
-                      }}
-                      aria-label={`Favourite ${dish.name}`}
-                      className="absolute top-3 right-3 h-8 w-8 rounded-full bg-black/45 text-white flex items-center justify-center cursor-pointer"
-                    >
-                      <Heart
-                        className={`h-4 w-4 ${isFav("dish", dish.id) ? "fill-red-500 text-red-500" : ""}`}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {chefs.map((chef) => {
+              const selected = selectedChefId === chef.id;
+              return (
+                <TiltCard key={chef.id} cursorLabel="CHEF" className="rounded-[2rem]">
+                  <article
+                    className={`rounded-[2rem] fnm-surface overflow-hidden h-full flex flex-col ${
+                      selected ? "ring-2 ring-orange-600" : ""
+                    }`}
+                  >
+                    <div className="relative h-48 overflow-hidden">
+                      <img
+                        src={chef.kitchen_photo_urls[0] || "/images/dish-andhra-thali.jpg"}
+                        alt={chef.kitchen_name}
+                        className="w-full h-full object-cover"
                       />
-                    </button>
-                  </div>
-
-                  <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 text-[11px] font-bold">
-                          <span className={`inline-flex h-3.5 w-3.5 rounded-sm border-2 items-center justify-center ${dietaryDot(dish.dietary_type).split(" ")[0]}`}>
-                            <span className={`h-1.5 w-1.5 rounded-full ${dietaryDot(dish.dietary_type).split(" ")[2]}`} />
-                          </span>
-                          <span className="uppercase fnm-text-muted">{dish.dietary_type.replace("_", " ")}</span>
-                          <span className="fnm-text-muted">· {dish.spice_level}</span>
-                        </div>
-                        <span className="text-xs font-extrabold text-green-600 flex items-center gap-0.5">
-                          <Star className="h-3.5 w-3.5 fill-green-600" /> {dish.rating_avg.toFixed(1)}
-                        </span>
-                      </div>
-
-                      <h3
-                        onClick={() => setActiveDish(dish)}
-                        className="font-extrabold text-base leading-snug cursor-pointer hover:text-orange-600 transition-colors"
-                      >
-                        {lang === "te" && dish.name_te ? dish.name_te : dish.name}
-                      </h3>
-                      <p className="text-xs fnm-text-muted">
-                        by <strong>{lang === "te" && dish.kitchen_name_te ? dish.kitchen_name_te : dish.kitchen_name}</strong> · {dish.distanceKm} km
-                      </p>
-                      <p className="text-xs fnm-text-secondary line-clamp-2">
-                        {lang === "te" && dish.description_te ? dish.description_te : dish.description}
-                      </p>
-                      <div className="flex flex-wrap gap-1 pt-1">
-                        {dish.ingredients.slice(0, 3).map((ing) => (
-                          <span key={ing} className="text-[10px] px-2 py-0.5 rounded-md bg-[var(--bg-surface-soft)] fnm-text-secondary">
-                            {ing}
-                          </span>
-                        ))}
-                        {dish.ingredients.length > 3 && (
-                          <button
-                            type="button"
-                            onClick={() => setActiveDish(dish)}
-                            className="text-[10px] px-2 py-0.5 rounded-md text-orange-600 font-bold cursor-pointer"
-                          >
-                            +{dish.ingredients.length - 3} more
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
-                      <div>
-                        <div className="text-lg font-extrabold">₹{dish.price}</div>
-                        <div className="text-[11px] fnm-text-muted">
-                          {dish.prep_time_mins} mins · {dish.daily_stock} left today
-                        </div>
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/65 via-transparent to-transparent" />
+                      <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-green-700/90 text-white text-[11px] font-bold flex items-center gap-1 backdrop-blur-sm">
+                        <ShieldCheck className="h-3.5 w-3.5" /> {t(lang, "verifiedKitchen")}
                       </div>
                       <button
                         type="button"
-                        disabled={!dish.is_available || dish.daily_stock <= 0}
-                        onClick={() => addToCart(dish.id, 1)}
-                        className="px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-xs font-extrabold flex items-center gap-1 shadow-sm transition-colors disabled:opacity-40 cursor-pointer"
+                        onClick={() => {
+                          playSound("click");
+                          toggleFavourite("chef", chef.id);
+                        }}
+                        aria-label={`Favourite ${chef.kitchen_name}`}
+                        className="absolute top-3 right-3 h-9 w-9 rounded-full bg-black/50 text-white flex items-center justify-center hover:scale-110 transition-transform cursor-pointer"
                       >
-                        <Plus className="h-4 w-4" />
-                        <span>{t(lang, "addToCart")}</span>
+                        <Heart
+                          className={`h-4 w-4 ${isFav("chef", chef.id) ? "fill-red-500 text-red-500" : ""}`}
+                        />
                       </button>
+                      <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between text-white">
+                        <div>
+                          <h3 className="font-extrabold text-base leading-snug">
+                            {lang === "te" && chef.kitchen_name_te ? chef.kitchen_name_te : chef.kitchen_name}
+                          </h3>
+                          <p className="text-[11px] text-zinc-200">
+                            Chef {chef.chef_name} · {chef.distanceKm} km
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-green-600 text-white text-xs font-extrabold flex items-center gap-0.5 shrink-0">
+                          <Star className="h-3 w-3 fill-white" /> {chef.rating_avg.toFixed(1)}
+                        </span>
+                      </div>
                     </div>
-                  </div>
-                </article>
-              ))}
+
+                    <div className="p-5 flex-1 flex flex-col justify-between gap-3">
+                      <div className="space-y-2.5">
+                        <p className="text-xs fnm-text-secondary line-clamp-2">
+                          {lang === "te" && chef.bio_te ? chef.bio_te : chef.bio}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {chef.specialties.slice(0, 3).map((sp) => (
+                            <span
+                              key={sp}
+                              className="px-2.5 py-0.5 rounded-full bg-[var(--bg-surface-soft)] text-[11px] font-semibold"
+                            >
+                              {sp}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between text-xs">
+                        <span className="fnm-text-muted flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5 text-orange-600" /> {chef.avg_prep_time_mins} {t(lang, "prepMins")}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound("click");
+                            setSelectedChefId(selected ? "" : chef.id);
+                          }}
+                          className="font-extrabold text-orange-600 hover:underline cursor-pointer"
+                        >
+                          {selected ? "Showing Menu ✓" : "Explore Menu →"}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                </TiltCard>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Premium Interactive 3D-Tilt Dish Cards */}
+        <section id="explore-dishes" className="fnm-scroll-reveal space-y-5">
+          <div>
+            <h2 className="text-2xl sm:text-3xl font-extrabold">{t(lang, "popularDishesHeading")}</h2>
+            <p className="text-xs fnm-text-muted">
+              {loading
+                ? "Loading fresh homemade dishes..."
+                : `Showing ${visibleDishes.length} homemade dishes available around ${locality}`}
+            </p>
+          </div>
+
+          {visibleDishes.length === 0 && !loading ? (
+            <div className="p-10 rounded-3xl fnm-surface text-center space-y-2">
+              <p className="font-bold">No dishes matched your current filters.</p>
+              <p className="text-xs fnm-text-muted">Try clearing price, dietary, or favourites filters.</p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+              {visibleDishes.map((dish) => {
+                const isAdded = recentlyAddedId === dish.id;
+                return (
+                  <TiltCard key={dish.id} cursorLabel="VIEW" className="rounded-[2rem]">
+                    <article className="rounded-[2rem] fnm-surface overflow-hidden flex flex-col h-full group">
+                      <div
+                        className="relative aspect-[16/11] overflow-hidden cursor-pointer"
+                        onClick={() => {
+                          playSound("click");
+                          setActiveDish(dish);
+                        }}
+                      >
+                        <img
+                          src={dish.image_url}
+                          alt={dish.name}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
+                        <div className="absolute top-3 left-3 flex items-center gap-1.5">
+                          {dish.is_todays_special && (
+                            <span className="px-2.5 py-1 rounded-full bg-orange-600 text-white text-[10px] font-extrabold uppercase flex items-center gap-1 shadow">
+                              <Flame className="h-3 w-3" /> Special
+                            </span>
+                          )}
+                          <span className="px-2.5 py-1 rounded-full bg-black/60 text-white text-[10px] font-bold backdrop-blur-md">
+                            {dish.cuisine}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            playSound("click");
+                            toggleFavourite("dish", dish.id);
+                          }}
+                          aria-label={`Favourite ${dish.name}`}
+                          className="absolute top-3 right-3 h-9 w-9 rounded-full bg-black/50 text-white flex items-center justify-center hover:scale-110 transition-transform cursor-pointer"
+                        >
+                          <Heart
+                            className={`h-4 w-4 ${isFav("dish", dish.id) ? "fill-red-500 text-red-500" : ""}`}
+                          />
+                        </button>
+                      </div>
+
+                      <div className="p-5 flex-1 flex flex-col justify-between gap-3">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5 text-[11px] font-bold">
+                              <span
+                                className={`inline-flex h-3.5 w-3.5 rounded-sm border-2 items-center justify-center ${
+                                  dietaryDot(dish.dietary_type).split(" ")[0]
+                                }`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${dietaryDot(dish.dietary_type).split(" ")[2]}`} />
+                              </span>
+                              <span className="uppercase fnm-text-muted">{dish.dietary_type.replace("_", " ")}</span>
+                              <span className="fnm-text-muted">· {dish.spice_level}</span>
+                            </div>
+                            <span className="text-xs font-extrabold text-green-600 flex items-center gap-0.5">
+                              <Star className="h-3.5 w-3.5 fill-green-600" /> {dish.rating_avg.toFixed(1)}
+                            </span>
+                          </div>
+
+                          <h3
+                            onClick={() => setActiveDish(dish)}
+                            className="font-extrabold text-base leading-snug cursor-pointer hover:text-orange-600 transition-colors"
+                          >
+                            {lang === "te" && dish.name_te ? dish.name_te : dish.name}
+                          </h3>
+                          <p className="text-xs fnm-text-muted flex items-center gap-1">
+                            <ShieldCheck className="h-3.5 w-3.5 text-green-600 shrink-0" />
+                            <span className="truncate">
+                              <strong>{lang === "te" && dish.kitchen_name_te ? dish.kitchen_name_te : dish.kitchen_name}</strong> · {dish.distanceKm} km
+                            </span>
+                          </p>
+                          <p className="text-xs fnm-text-secondary line-clamp-2">
+                            {lang === "te" && dish.description_te ? dish.description_te : dish.description}
+                          </p>
+                        </div>
+
+                        <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xl font-extrabold">₹{dish.price}</div>
+                            <div className="text-[11px] fnm-text-muted">
+                              {dish.prep_time_mins} mins · {dish.daily_stock} left
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            data-cursor="ADD"
+                            disabled={!dish.is_available || dish.daily_stock <= 0}
+                            onClick={() => handleAnimatedAddToCart(dish.id)}
+                            className={`px-4 py-2.5 rounded-full text-white text-xs font-extrabold flex items-center gap-1.5 shadow-md transition-all active:scale-95 disabled:opacity-40 cursor-pointer ${
+                              isAdded
+                                ? "bg-green-600 shadow-green-600/30"
+                                : "bg-gradient-to-r from-orange-600 to-amber-500 hover:from-orange-700 hover:to-amber-600 shadow-orange-600/25"
+                            }`}
+                          >
+                            {isAdded ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+                            <span>{isAdded ? "Added!" : t(lang, "addToCart")}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  </TiltCard>
+                );
+              })}
             </div>
           )}
         </section>
+      </div>
 
-        {/* 7. TODAY'S SPECIALS STRIP */}
+      {/* ACT IV: ORIGINAL 360° INTERACTIVE 3D CULINARY SHOWCASE (DARK CHARCOAL INTERLUDE) */}
+      <InteractiveDishShowcase dishes={dishes} />
+
+      {/* ACT V: TODAY'S SPECIALS, MEAL SUBSCRIPTIONS & VERIFIED REVIEWS */}
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-16 space-y-14">
         {todaysSpecials.length > 0 && (
-          <section className="rounded-3xl fnm-surface-soft p-6 sm:p-8 space-y-5">
-            <div className="flex items-center justify-between">
-              <div>
-                <span className="text-xs font-extrabold uppercase tracking-wider text-orange-600">
-                  Limited Daily Batch
-                </span>
-                <h2 className="text-xl sm:text-2xl font-extrabold flex items-center gap-2">
-                  <Flame className="h-6 w-6 text-orange-600" /> {t(lang, "todaysSpecialsHeading")}
-                </h2>
-              </div>
+          <section className="fnm-scroll-reveal rounded-[2rem] fnm-surface-soft p-6 sm:p-8 space-y-5">
+            <div>
+              <span className="text-xs font-extrabold uppercase tracking-[0.16em] text-orange-600">
+                Limited Daily Home Batch
+              </span>
+              <h2 className="text-2xl sm:text-3xl font-extrabold flex items-center gap-2 mt-1">
+                <Flame className="h-6 w-6 text-orange-600" /> {t(lang, "todaysSpecialsHeading")}
+              </h2>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
               {todaysSpecials.slice(0, 4).map((sp) => (
-                <div key={sp.id} className="p-3.5 rounded-2xl fnm-surface flex flex-col justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <img src={sp.image_url} alt={sp.name} className="h-16 w-16 rounded-2xl object-cover shrink-0" />
-                    <div className="min-w-0">
-                      <h3 className="font-bold text-xs line-clamp-2">
-                        {lang === "te" && sp.name_te ? sp.name_te : sp.name}
-                      </h3>
-                      <p className="text-[11px] fnm-text-muted truncate">{sp.kitchen_name}</p>
+                <TiltCard key={sp.id} className="rounded-2xl">
+                  <div className="p-4 rounded-2xl fnm-surface flex flex-col justify-between gap-3 h-full">
+                    <div className="flex items-center gap-3">
+                      <img src={sp.image_url} alt={sp.name} className="h-16 w-16 rounded-2xl object-cover shrink-0" />
+                      <div className="min-w-0">
+                        <h3 className="font-bold text-xs line-clamp-2">
+                          {lang === "te" && sp.name_te ? sp.name_te : sp.name}
+                        </h3>
+                        <p className="text-[11px] fnm-text-muted truncate">{sp.kitchen_name}</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between pt-2 border-t border-[var(--border-subtle)]">
+                      <span className="font-extrabold text-sm text-orange-600">₹{sp.price}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleAnimatedAddToCart(sp.id)}
+                        className="px-3.5 py-1.5 rounded-full bg-green-600 hover:bg-green-700 text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        + Order Special
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <span className="font-extrabold text-sm text-orange-600">₹{sp.price}</span>
-                    <button
-                      type="button"
-                      onClick={() => addToCart(sp.id, 1)}
-                      className="px-3 py-1.5 rounded-xl bg-green-600 hover:bg-green-700 text-white text-[11px] font-bold cursor-pointer"
-                    >
-                      + Order Special
-                    </button>
-                  </div>
-                </div>
+                </TiltCard>
               ))}
             </div>
           </section>
         )}
 
-        {/* 8. AFFORDABLE MEAL PLANS & SUBSCRIPTIONS */}
-        <section className="space-y-4">
+        {/* Affordable Meal Plans */}
+        <section className="fnm-scroll-reveal space-y-5">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <h2 className="text-xl sm:text-2xl font-extrabold flex items-center gap-2">
+              <h2 className="text-2xl sm:text-3xl font-extrabold flex items-center gap-2">
                 <CalendarHeart className="h-6 w-6 text-green-600" />
                 {t(lang, "subscriptionsHeading")}
               </h2>
@@ -845,61 +965,63 @@ export default function HomePage() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5">
             {plans.map((plan) => (
-              <div key={plan.id} className="p-5 rounded-3xl fnm-surface flex flex-col justify-between gap-4">
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="px-2.5 py-0.5 rounded-full bg-orange-600/12 text-orange-600 text-[10px] font-extrabold uppercase">
-                      {plan.planType} · {plan.mealSlot}
-                    </span>
-                    <span className="text-[11px] font-bold text-green-600">{plan.mealsPerCycle} meals</span>
+              <TiltCard key={plan.id} className="rounded-[2rem]">
+                <div className="p-5 rounded-[2rem] fnm-surface flex flex-col justify-between gap-4 h-full">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="px-2.5 py-0.5 rounded-full bg-orange-600/12 text-orange-600 text-[10px] font-extrabold uppercase">
+                        {plan.planType} · {plan.mealSlot}
+                      </span>
+                      <span className="text-[11px] font-bold text-green-600">{plan.mealsPerCycle} meals</span>
+                    </div>
+                    <h3 className="font-extrabold text-sm leading-snug">
+                      {lang === "te" ? plan.planNameTe : plan.planName}
+                    </h3>
+                    <p className="text-xs fnm-text-muted">by {plan.chefName}</p>
+                    <p className="text-xs fnm-text-secondary">{plan.description}</p>
+                    <p className="text-[11px] fnm-text-muted italic">{plan.policy}</p>
                   </div>
-                  <h3 className="font-extrabold text-sm leading-snug">
-                    {lang === "te" ? plan.planNameTe : plan.planName}
-                  </h3>
-                  <p className="text-xs fnm-text-muted">by {plan.chefName}</p>
-                  <p className="text-xs fnm-text-secondary">{plan.description}</p>
-                  <p className="text-[11px] fnm-text-muted italic">{plan.policy}</p>
-                </div>
-                <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between">
-                  <div>
-                    <span className="text-lg font-extrabold">₹{plan.price}</span>
-                    <span className="text-[10px] fnm-text-muted block">
-                      ₹{Math.round(plan.price / plan.mealsPerCycle)} / meal
-                    </span>
+                  <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-between">
+                    <div>
+                      <span className="text-lg font-extrabold">₹{plan.price}</span>
+                      <span className="text-[10px] fnm-text-muted block">
+                        ₹{Math.round(plan.price / plan.mealsPerCycle)} / meal
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleQuickSubscribe(plan)}
+                      className="px-4 py-2 rounded-full bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-bold hover:opacity-90 cursor-pointer"
+                    >
+                      {t(lang, "subscribeNow")}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleQuickSubscribe(plan)}
-                    className="px-3.5 py-2 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-xs font-bold hover:opacity-90 cursor-pointer"
-                  >
-                    {t(lang, "subscribeNow")}
-                  </button>
                 </div>
-              </div>
+              </TiltCard>
             ))}
           </div>
         </section>
 
-        {/* 9. CUSTOMER REVIEWS */}
-        <section className="space-y-4">
-          <h2 className="text-xl sm:text-2xl font-extrabold">{t(lang, "reviewsHeading")}</h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {/* Customer Reviews */}
+        <section className="fnm-scroll-reveal space-y-5">
+          <h2 className="text-2xl sm:text-3xl font-extrabold">{t(lang, "reviewsHeading")}</h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             {reviews.map((rev) => (
-              <div key={rev.id} className="p-5 rounded-3xl fnm-surface space-y-3">
+              <div key={rev.id} className="p-6 rounded-[2rem] fnm-surface space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <div className="font-bold text-sm">{rev.customer_name}</div>
                     <div className="text-[11px] fnm-text-muted">{rev.kitchen_name}</div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-lg bg-green-600/15 text-green-700 dark:text-green-400 text-xs font-extrabold">
+                  <span className="px-2.5 py-0.5 rounded-full bg-green-600/15 text-green-700 dark:text-green-400 text-xs font-extrabold">
                     ★ {rev.rating}/5
                   </span>
                 </div>
                 <p className="text-xs fnm-text-secondary leading-relaxed">&ldquo;{rev.comment}&rdquo;</p>
                 {rev.chef_reply && (
-                  <div className="p-2.5 rounded-xl bg-[var(--bg-surface-soft)] text-[11px]">
+                  <div className="p-3 rounded-xl bg-[var(--bg-surface-soft)] text-[11px]">
                     <strong className="text-orange-600">Chef Reply:</strong> {rev.chef_reply}
                   </div>
                 )}
@@ -924,7 +1046,7 @@ export default function HomePage() {
       >
         {activeDish && (
           <div className="overflow-y-auto max-h-[88dvh]">
-            <div className="relative h-60">
+            <div className="relative h-64">
               <img src={activeDish.image_url} alt={activeDish.name} className="w-full h-full object-cover" />
               <button
                 type="button"
@@ -984,10 +1106,10 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={async () => {
-                  await addToCart(activeDish.id, 1);
+                  await handleAnimatedAddToCart(activeDish.id);
                   setActiveDish(null);
                 }}
-                className="w-full py-3 rounded-2xl bg-orange-600 hover:bg-orange-700 text-white font-extrabold text-sm cursor-pointer"
+                className="w-full py-3.5 rounded-full bg-gradient-to-r from-orange-600 to-amber-500 hover:from-orange-700 hover:to-amber-600 text-white font-extrabold text-sm cursor-pointer"
               >
                 Add to Cart · ₹{activeDish.price}
               </button>

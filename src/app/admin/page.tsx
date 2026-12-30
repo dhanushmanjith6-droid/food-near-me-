@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
 import type { DeliveryProviderCode } from "@/lib/types";
+import { StudioPageBanner } from "@/components/studio/StudioPageBanner";
 
 interface AdminOverview {
   kpis: {
@@ -288,19 +289,22 @@ export default function AdminDashboardPage() {
 
   if (!user || user.role !== "admin") {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-16 text-center space-y-4">
-        <ShieldCheck className="h-12 w-12 text-orange-600 mx-auto" />
-        <h1 className="text-2xl font-extrabold">Admin &amp; Multi-Platform Delivery Control Panel</h1>
-        <p className="text-sm fnm-text-secondary">
-          Sign in with the Administrator role (demo admin: <code>admin@foodnearme.in</code> / <code>Admin@123</code>) to manage verifications, dynamic platform commissions, refunds, and all 6 delivery providers.
-        </p>
-        <button
-          type="button"
-          onClick={() => setAuthModalOpen(true)}
-          className="px-6 py-3 rounded-2xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 font-bold text-sm cursor-pointer"
-        >
-          Sign In as Administrator
-        </button>
+      <div className="max-w-5xl mx-auto px-4 py-10 space-y-6">
+        <StudioPageBanner
+          eyebrow="Platform Governance & Multi-Provider Logistics"
+          title="Admin & Delivery Control Panel"
+          subtitle="Sign in with the Administrator role to manage FSSAI chef & rider verifications, dynamic platform commissions, payment reconciliation, refunds, and all 6 delivery providers."
+          rightSlot={
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              data-cursor="ADMIN"
+              className="px-6 py-3 rounded-full bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-zinc-950 font-extrabold text-sm cursor-pointer shadow-lg shadow-orange-600/25 transition-transform active:scale-95"
+            >
+              Sign In as Administrator
+            </button>
+          }
+        />
       </div>
     );
   }
@@ -313,24 +317,20 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold flex items-center gap-2">
-            <ShieldCheck className="h-7 w-7 text-orange-600" />
-            FoodNearMe Admin &amp; Delivery Control Center
-          </h1>
-          <p className="text-xs fnm-text-muted mt-1">
-            Unified governance for customers, FSSAI home chefs, delivery partners, dynamic commissions, refunds, and multi-provider logistics.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={loadOverview}
-          className="px-4 py-2 rounded-xl fnm-surface text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-        >
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh Telemetry
-        </button>
-      </div>
+      <StudioPageBanner
+        eyebrow="Platform Governance · 6 Delivery Providers"
+        title="FoodNearMe Admin & Delivery Control Center"
+        subtitle="Unified governance for customers, FSSAI home chefs, delivery partners, dynamic commissions, payment reconciliation, refunds, and multi-provider logistics."
+        rightSlot={
+          <button
+            type="button"
+            onClick={loadOverview}
+            className="px-4 py-2.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh Telemetry
+          </button>
+        }
+      />
 
       {/* Executive KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">

@@ -2,6 +2,10 @@ import type { Metadata } from "next";
 import { Plus_Jakarta_Sans, Fraunces, Noto_Sans_Telugu } from "next/font/google";
 import "./globals.css";
 import { AppProvider } from "@/components/AppProvider";
+import { SoundProvider } from "@/components/studio/SoundProvider";
+import { StudioCursor } from "@/components/studio/StudioCursor";
+import { ScrollProgressBar } from "@/components/studio/ScrollProgressBar";
+import { PageTransitionWrapper } from "@/components/studio/PageTransitionWrapper";
 import { Navbar } from "@/components/Navbar";
 import { MobileBottomNav } from "@/components/MobileBottomNav";
 import { AuthModal } from "@/components/AuthModal";
@@ -28,9 +32,9 @@ const telugu = Noto_Sans_Telugu({
 });
 
 export const metadata: Metadata = {
-  title: "FoodNearMe — Homemade Food, Just Around You.",
+  title: "FoodNearMe — Homemade food. Extraordinary taste.",
   description:
-    "Discover FSSAI-verified local home cooks, Andhra & North Indian tiffin centres, daily meal subscriptions, and unified multi-platform hyperlocal delivery.",
+    "Immersive 3D Indian homemade food marketplace connecting neighbours with FSSAI-verified local home chefs, daily meal plans, and unified 6-provider smart delivery.",
 };
 
 export default function RootLayout({
@@ -53,55 +57,61 @@ export default function RootLayout({
         />
       </head>
       <body className="antialiased pb-20 md:pb-0">
-        <AppProvider>
-          <Navbar />
-          <main className="min-h-[calc(100dvh-4.5rem)]">{children}</main>
-          <SystemStatusBar />
-          <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] mt-8 py-10 px-4">
-            <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-8 text-sm">
-              <div>
-                <div className="flex items-center gap-2 font-extrabold text-lg">
-                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-orange-600 text-white">
-                    F
-                  </span>
-                  <span>FoodNearMe</span>
+        <SoundProvider>
+          <AppProvider>
+            <ScrollProgressBar />
+            <StudioCursor />
+            <Navbar />
+            <main className="min-h-[calc(100dvh-4.5rem)]">
+              <PageTransitionWrapper>{children}</PageTransitionWrapper>
+            </main>
+            <SystemStatusBar />
+            <footer className="border-t border-[var(--border-subtle)] bg-[#0f0c0a] text-zinc-200 mt-8 py-14 px-4">
+              <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-4 gap-8 text-sm">
+                <div>
+                  <div className="flex items-center gap-2 font-extrabold text-lg text-white">
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-amber-600 text-white">
+                      F
+                    </span>
+                    <span>FoodNearMe</span>
+                  </div>
+                  <p className="font-editorial italic text-amber-400 mt-1.5">
+                    &ldquo;Homemade food. Extraordinary taste.&rdquo;
+                  </p>
+                  <p className="text-zinc-400 mt-2 text-xs leading-relaxed">
+                    Connecting Indian families &amp; working professionals with FSSAI-verified neighbourhood home kitchens in English &amp; తెలుగు.
+                  </p>
                 </div>
-                <p className="font-editorial italic text-orange-600 mt-1">
-                  &ldquo;Homemade Food, Just Around You.&rdquo;
-                </p>
-                <p className="fnm-text-muted mt-2 text-xs leading-relaxed">
-                  Connecting Indian families &amp; working professionals with FSSAI-verified neighbourhood home kitchens in English &amp; తెలుగు.
-                </p>
+                <div>
+                  <h3 className="font-bold text-white mb-2.5">Customer</h3>
+                  <ul className="space-y-1.5 text-zinc-400">
+                    <li><a href="/" className="hover:text-amber-400 transition-colors">Discover Homemade Food</a></li>
+                    <li><a href="/subscriptions" className="hover:text-amber-400 transition-colors">Daily &amp; Monthly Meal Plans</a></li>
+                    <li><a href="/orders" className="hover:text-amber-400 transition-colors">Orders &amp; Live Tracking</a></li>
+                  </ul>
+                </div>
+                <div>
+                  <h3 className="font-bold text-white mb-2.5">Partner Portals</h3>
+                  <ul className="space-y-1.5 text-zinc-400">
+                    <li><a href="/chef" className="hover:text-amber-400 transition-colors">Home Chef Studio</a></li>
+                    <li><a href="/delivery" className="hover:text-amber-400 transition-colors">Delivery Partner Portal</a></li>
+                    <li><a href="/admin" className="hover:text-amber-400 transition-colors">Admin &amp; Delivery Control</a></li>
+                  </ul>
+                </div>
+                <div>
+                  <h3 className="font-bold text-white mb-2.5">Unified Delivery Network</h3>
+                  <p className="text-zinc-400 text-xs leading-relaxed">
+                    Smart dispatch across FoodNearMe Delivery Partners, Shadowfax, Shiprocket Quick, ONDC Logistics, and Official Partner Integrations — transactional checkout with zero double-charge retry protection.
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className="font-bold mb-2">Customer</h3>
-                <ul className="space-y-1.5 fnm-text-secondary">
-                  <li><a href="/" className="hover:text-orange-600">Discover Homemade Food</a></li>
-                  <li><a href="/subscriptions" className="hover:text-orange-600">Daily &amp; Monthly Meal Plans</a></li>
-                  <li><a href="/orders" className="hover:text-orange-600">Orders &amp; Live Tracking</a></li>
-                </ul>
-              </div>
-              <div>
-                <h3 className="font-bold mb-2">Partner Portals</h3>
-                <ul className="space-y-1.5 fnm-text-secondary">
-                  <li><a href="/chef" className="hover:text-orange-600">Home Chef Dashboard</a></li>
-                  <li><a href="/delivery" className="hover:text-orange-600">Delivery Partner Portal</a></li>
-                  <li><a href="/admin" className="hover:text-orange-600">Admin &amp; Delivery Control</a></li>
-                </ul>
-              </div>
-              <div>
-                <h3 className="font-bold mb-2">Unified Delivery Network</h3>
-                <p className="fnm-text-muted text-xs leading-relaxed">
-                  Smart dispatch across FoodNearMe Delivery Partners, Shadowfax, Shiprocket Quick, ONDC Logistics, and Official Partner Integrations — zero double-charge retry protection.
-                </p>
-              </div>
-            </div>
-          </footer>
-          <MobileBottomNav />
-          <AuthModal />
-          <CartCheckoutModal />
-          <AiConciergeWidget />
-        </AppProvider>
+            </footer>
+            <MobileBottomNav />
+            <AuthModal />
+            <CartCheckoutModal />
+            <AiConciergeWidget />
+          </AppProvider>
+        </SoundProvider>
       </body>
     </html>
   );

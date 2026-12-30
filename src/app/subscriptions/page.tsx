@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { CalendarHeart, Pause, Play, XCircle, Sparkles, CheckCircle2 } from "lucide-react";
 import { useApp } from "@/components/AppProvider";
+import { StudioPageBanner } from "@/components/studio/StudioPageBanner";
 
 interface SubRow {
   id: string;
@@ -132,20 +133,17 @@ export default function SubscriptionsPage() {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8 space-y-10">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <span className="text-xs font-extrabold uppercase tracking-wider text-green-600">
-            Zero-Stress Everyday Home Food
-          </span>
-          <h1 className="text-3xl font-extrabold mt-1 flex items-center gap-2">
-            <CalendarHeart className="h-7 w-7 text-orange-600" />
-            Meal Subscriptions &amp; Tiffin Plans
-          </h1>
-          <p className="text-sm fnm-text-secondary mt-1">
-            Choose Daily, Weekly, Monthly, or Custom Breakfast, Lunch &amp; Dinner plans from verified neighbourhood home chefs. Pause, resume, or cancel transparently anytime.
-          </p>
-        </div>
-      </div>
+      <StudioPageBanner
+        eyebrow="Zero-Stress Everyday Home Food"
+        title="Meal Subscriptions & Tiffin Plans"
+        subtitle="Choose Daily, Weekly, Monthly, or Custom Breakfast, Lunch & Dinner plans from verified neighbourhood home chefs. Pause, resume, or cancel transparently anytime."
+        rightSlot={
+          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 border border-white/15 text-xs font-bold text-amber-300">
+            <CalendarHeart className="h-4 w-4 text-orange-400" />
+            <span>{subscriptions.filter((s) => s.status === "active").length} Active Plans</span>
+          </div>
+        }
+      />
 
       {/* Active Customer Subscriptions */}
       <section className="space-y-4">
